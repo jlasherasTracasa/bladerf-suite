@@ -19,6 +19,7 @@
 #include "fuzz_net.h"
 #include "common.h"
 #include "net/server.h"
+#include "util/evlog.h"
 
 #include <pthread.h>
 
@@ -47,6 +48,22 @@ static void on_binary(void *app, int c, const void *d, size_t l)
 static void on_close(void *app, int c) { (void)app; (void)c; }
 static void on_status(void *app, sb_t *b) { (void)app; sb_puts(b, "{\"ok\":true}"); }
 
+/* /api/events: el mismo código que main.c (evq_from_query + evlog_query) sobre un directorio con dos días. */
+static int on_api(void *app, const char *path, const char *query, sb_t *body)
+{
+    (void)app;
+    if (strcmp(path, "/api/events") != 0)
+        return 0;
+    char err[200];
+    evq_t q;
+    if (evq_from_query(query, &q, err, sizeof err) < 0 || evlog_query("/tmp/q3/ev_http", &q, body, err, sizeof err) < 0) {
+        sb_clear(body);
+        sb_puts(body, "{\"error\":\"x\"}");
+        return 400;
+    }
+    return 200;
+}
+
 static void *srv_thread(void *p)
 {
     server_run(p);
@@ -58,6 +75,10 @@ static const char *HTTP_SEEDS[] = {
     "GET /index.html HTTP/1.1\r\nHost: x\r\nAccept: */*\r\n\r\n",
     "GET /api/status HTTP/1.1\r\nHost: x\r\n\r\n",
     "GET /api/recordings HTTP/1.1\r\nHost: x\r\n\r\n",
+    "GET /api/events?proto=ais&limit=2 HTTP/1.1\r\nHost: x\r\n\r\n",
+    "GET /api/events?from=2026-11-18&to=2026-11-19T10:00&q=%41%49%53&cursor=20261118.10 HTTP/1.1\r\nHost: x\r\n\r\n",
+    "GET /api/events?from=%zz&limit=-1&cursor=99999999.99999999999999 HTTP/1.1\r\nHost: x\r\n\r\n",
+    "GET /api/events/index HTTP/1.1\r\nHost: x\r\n\r\n",
     "GET /recordings/a.sigmf-meta HTTP/1.1\r\nHost: x\r\n\r\n",
     "GET /recordings/../../etc/passwd HTTP/1.1\r\nHost: x\r\n\r\n",
     "GET /js/../../Makefile HTTP/1.1\r\nHost: x\r\n\r\n",
@@ -168,7 +189,16 @@ int main(int argc, char **argv)
         fputs("{}", f);
         fclose(f);
     }
-    server_callbacks_t cb = {on_open, on_text, on_binary, on_close, on_status};
+    mkdir("/tmp/q3/ev_http", 0755);
+    f = fopen("/tmp/q3/ev_http/events_20261118.jsonl", "w");
+    if (f) {
+        fputs("{\"type\":\"dec\",\"inst\":1,\"proto\":\"ais\",\"freq\":1,\"t\":1795000000.5,\"msg\":{\"text\":\"AIS\"}}\n"
+              "{\"type\":\"dec\",\"inst\":1,\"proto\":\"aprs\",\"freq\":1,\"t\":1795000001.5,\"msg\":{\"text\":\"x\"}}\n"
+              "{\"type\":\"dec\",\"inst\":1,\"proto\":\"ais\",\"freq\":1,\"t\":17950",
+              f);
+        fclose(f);
+    }
+    server_callbacks_t cb = {on_open, on_text, on_binary, on_close, on_status, on_api};
     char err[200];
     server_t *s = server_create("127.0.0.1", PORT, "web", "/tmp/q3/rec_http", &cb, NULL, err, sizeof err);
     if (!s) {

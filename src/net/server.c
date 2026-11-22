@@ -82,6 +82,7 @@ struct server {
     int next_id;
     atomic_bool stop;
     unsigned long long sent;
+    int port;              /* puerto real de escucha (distinto del pedido si se pidió 0) */
 };
 
 /* ======================================================================= */
@@ -234,6 +235,12 @@ server_t *server_create(const char *host, int port, const char *webroot, const c
         snprintf(err, errlen, "listen: %s", strerror(errno));
         goto fail;
     }
+    /* Con port == 0 el sistema elige un puerto libre en bind(): getsockname() dice cuál */
+    struct sockaddr_in bound = {0};
+    socklen_t bl = sizeof bound;
+    s->port = port;
+    if (getsockname(s->lfd, (struct sockaddr *)&bound, &bl) == 0)
+        s->port = ntohs(bound.sin_port);
     s->efd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     return s;
 fail:
@@ -241,6 +248,8 @@ fail:
     free(s);
     return NULL;
 }
+
+int server_port(const server_t *s) { return s->port; }
 
 void server_stop(server_t *s)
 {
@@ -584,9 +593,12 @@ static bool handle_http(server_t *s, client_t *c, size_t *consumed)
 
     char method[16] = "", path[1024] = "";
     sscanf(req, "%15s %1023s", method, path);
+    char query[512] = "";
     char *q = strchr(path, '?');
-    if (q)
+    if (q) {
+        snprintf(query, sizeof query, "%s", q + 1);
         *q = '\0';
+    }
     const char *hdrs = strstr(req, "\r\n");
     hdrs = hdrs ? hdrs + 2 : "";
     bool upgraded = false;
@@ -603,6 +615,14 @@ static bool handle_http(server_t *s, client_t *c, size_t *consumed)
         sb_free(&b);
     } else if (strcmp(path, "/api/recordings") == 0) {
         serve_recordings_list(s, c);
+    } else if (strncmp(path, "/api/events", 11) == 0 && (path[11] == '\0' || path[11] == '/')) {
+        sb_t b = {0};
+        int code = s->cb.on_api ? s->cb.on_api(s->app, path, query, &b) : 0;
+        const char *reason = code == 200 ? "OK" : code == 400 ? "Bad Request" : "Not Found";
+        if (code == 0)
+            code = 404;
+        http_respond(s, c, code, reason, "application/json", b.data ? b.data : "{}", b.data ? b.len : 2, NULL);
+        sb_free(&b);
     } else if (strncmp(path, "/recordings/", 12) == 0) {
         serve_recording_file(s, c, path + 12);
     } else {

@@ -3,8 +3,10 @@
  *
  * Aritmética (idéntica al HDL):
  *  1. Ventana. x = I o Q con signo de 12 bits (±2048 = fondo de escala Q11).
- *     wq = round(32768 * w[i]) con w[i] = a0 - a1 cos(2πi/(N-1)) + a2 cos(4πi/(N-1))
- *     - a3 cos(6πi/(N-1)) (la misma ventana que src/dsp/fft.c).
+ *     wq = round(32768 * w[i]) con, para i = 0..N-1 y θ = 2πi/(N-1):
+ *       BH   (win 0): a0 - a1 cos θ + a2 cos 2θ - a3 cos 3θ  (la de src/dsp/fft.c)
+ *       Hann (win 1): 0,5 - 0,5 cos θ
+ *       rect (win 2): 1 (wq = 32768; el HDL la fuerza tras la ROM, sin tabla)
  *     xw = (x * wq + 1024) >> 11   (desplazamiento aritmético): xw = x*w*16,
  *     es decir, 4 bits fraccionarios, 16 bits con signo.
  *  2. FFT DIF en flujo (SDF), radix-2^2, etapas con retardo D = 2^e, e = n-1..0
@@ -27,7 +29,14 @@
  *  4. Salida: X_out = 0.5 * FFT_{N}(x*w) en unidades de cuenta (porque x*w*16 y
  *     5 desplazamientos de 1 bit = 2^-5), sin factor N, con 25 bits.
  *  5. P = re^2 + im^2 (exacto, 64 bits), acumulada K veces (exacta).
- *  6. Palabra: msb = posición del bit más alto de acc (acc=0 -> E=0),
+ *  6. Postproceso entre grupos (lab 1.4). S = suma de los K |X|^2 del grupo. Estado y[bin]
+ *     (64 bit, orden natural). El primer grupo tras un reinicio (carga, cambio de N/K/PAD/
+ *     ventana/modo/ek o escritura en SPEC_RESTART) da y = S. Después:
+ *        modo 0 (bloque): salida = S (sin estado, comportamiento de la 1.3)
+ *        modo 1 (EMA)   : y += (S - y) >> ek, desplazamiento aritmético (floor), 65 bit
+ *        modo 2 (máx.)  : y = max(y, S)        modo 3 (mín.): y = min(y, S)
+ *     La palabra de salida se calcula con y (modos 1..3) o con S (modo 0).
+ *  7. Palabra: msb = posición del bit más alto de acc (acc=0 -> E=0),
  *     E = max(0, msb - 25), M = (acc >> E) & (2^26 - 1), palabra = E<<26 | M.
  */
 #include "spec_model.h"
@@ -40,13 +49,16 @@
 static int wd_bits(int e) { int w = 29 - e; return w > SPEC_DATA_BITS ? SPEC_DATA_BITS : w; }
 static int shift_needed(int e) { return wd_bits(e) + 1 > SPEC_DATA_BITS; }
 
-void spec_window_q15(int log2n, uint16_t *w)
+void spec_window_q15(int log2n, int win, uint16_t *w)
 {
     const int n = 1 << log2n;
     const double a0 = 0.35875, a1 = 0.48829, a2 = 0.14128, a3 = 0.01168;
     for (int i = 0; i < n / 2; i++) {
         double x = 2.0 * M_PI * i / (n - 1);
-        double v = a0 - a1 * cos(x) + a2 * cos(2 * x) - a3 * cos(3 * x);
+        double v;
+        if (win == SPEC_WIN_HANN) v = 0.5 - 0.5 * cos(x);
+        else if (win == SPEC_WIN_RECT) v = 1.0;
+        else v = a0 - a1 * cos(x) + a2 * cos(2 * x) - a3 * cos(3 * x);
         long q = lround(v * 32768.0);
         if (q < 0) q = 0;
         if (q > 32768) q = 32768;
@@ -86,11 +98,11 @@ void spec_twiddle(int64_t m, int64_t l, int32_t *wr, int32_t *wi)
     *wi = (int32_t)lround(-65536.0 * sin(th));
 }
 
-int spec_fft_frame(int log2n, const int16_t *iq, int32_t *re, int32_t *im)
+int spec_fft_frame(int log2n, int win, const int16_t *iq, int32_t *re, int32_t *im)
 {
     const int n = 1 << log2n;
     uint16_t *w = malloc(sizeof(uint16_t) * (size_t)n);
-    spec_window_q15(log2n, w);
+    spec_window_q15(log2n, win, w);
     g_range_err = 0;
     for (int i = 0; i < n; i++) {
         re[i] = (int32_t)(((int64_t)iq[2 * i] * w[i] + 1024) >> 11);
@@ -168,18 +180,50 @@ double spec_unpack_power(uint32_t w)
     return ldexp((double)(w & 0x3FFFFFFu), (int)(w >> 26));
 }
 
-int spec_group(int log2n, int k, const int16_t *iq, uint32_t group_counter,
-               uint64_t ts, uint32_t flags, int pad, uint32_t *out)
+void spec_state_init(spec_state_t *s, const spec_cfg_t *c)
 {
+    s->cfg = *c;
+    s->y = calloc((size_t)1 << c->log2n, sizeof(uint64_t));
+    s->first = 1;
+}
+
+void spec_state_free(spec_state_t *s) { free(s->y); s->y = NULL; }
+void spec_state_restart(spec_state_t *s) { s->first = 1; }
+
+/* Un paso del postproceso para un bin: devuelve la salida y actualiza el estado. */
+static uint64_t post_bin(const spec_state_t *st, uint64_t y, uint64_t s)
+{
+    if (st->cfg.mode == SPEC_AVG_BLOCK || st->first) return s;
+    switch (st->cfg.mode) {
+    case SPEC_AVG_EMA: {
+        __int128 d = (__int128)s - (__int128)y;
+        return (uint64_t)((__int128)y + (d >> st->cfg.ek));
+    }
+    case SPEC_AVG_MAX: return s > y ? s : y;
+    default: return s < y ? s : y;
+    }
+}
+
+int spec_group(spec_state_t *st, const int16_t *iq, uint32_t group_counter,
+               uint64_t ts, uint32_t flags, uint32_t *out)
+{
+    const spec_cfg_t *c = &st->cfg;
+    const int log2n = c->log2n, k = c->k, pad = c->pad;
     const int n = 1 << log2n;
     uint64_t *acc = calloc((size_t)n, sizeof(uint64_t));
     int32_t *re = malloc(sizeof(int32_t) * (size_t)n), *im = malloc(sizeof(int32_t) * (size_t)n);
     int bad = 0;
     for (int f = 0; f < k; f++) {
-        if (spec_fft_frame(log2n, iq + 2 * (size_t)f * n, re, im)) bad = 1;
+        if (spec_fft_frame(log2n, c->win, iq + 2 * (size_t)f * n, re, im)) bad = 1;
         for (int j = 0; j < n; j++)
             acc[spec_bitrev(log2n, (unsigned)j)] += spec_power(re[j], im[j]);
     }
+    for (int b = 0; b < n; b++) { /* postproceso (el estado se guarda en orden natural) */
+        uint64_t o = post_bin(st, st->y[b], acc[b]);
+        st->y[b] = o;
+        acc[b] = o;
+    }
+    st->first = 0;
     int total = SPEC_HDR_WORDS + n;
     if (pad) total = (total + SPEC_PAD_WORDS - 1) / SPEC_PAD_WORDS * SPEC_PAD_WORDS;
     out[0] = SPEC_MAGIC0;
@@ -188,7 +232,9 @@ int spec_group(int log2n, int k, const int16_t *iq, uint32_t group_counter,
     out[3] = group_counter;
     out[4] = (uint32_t)ts;
     out[5] = (uint32_t)(ts >> 32);
-    out[6] = (SPEC_HDR_WORDS) /* [7:0]=8, [15:8]=1 versión, [16]=perdida */ | (1u << 8) | (flags & 0x10000u);
+    /* [7:0]=8, [15:8]=1 versión, [16]=perdida, [18:17]=ventana, [20:19]=modo, [23:21]=ek (1.4; 0 = como la 1.3) */
+    out[6] = (SPEC_HDR_WORDS) | (1u << 8) | (flags & 0x10000u) | ((uint32_t)(c->win & 3) << 17) |
+             ((uint32_t)(c->mode & 3) << 19) | ((uint32_t)(c->ek & 7) << 21);
     out[7] = (uint32_t)total;
     for (int i = 0; i < n; i++)
         out[SPEC_HDR_WORDS + i] = spec_pack_power(acc[(i + n / 2) & (n - 1)]);

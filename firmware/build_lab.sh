@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Compila la imagen "lab" (hosted + banco Wishbone + motor de espectro) para bladeRF micro xA9.
 # Uso: firmware/build_lab.sh [-l synth]   (genera firmware/out/hosted-xA9-lab-<versión>.rbf)
+# build_lab.sh NO toca firmware/lab_validada.txt: el servidor y make run/fpga solo cargan la imagen que figura alli.
+# Procedimiento: compilar, cargar a mano con --fpga-lab=firmware/out/<imagen>.rbf, probar en placa y, solo si
+# funciona, el orquestador escribe en lab_validada.txt "<nombre>.rbf <sha256>" (el de su .sha256) y lo versiona.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/env.sh"
-VER="0.16.103"
+VER="0.16.104"
 # Semilla del fitter: 44 cierra con holgura >= +0,35 ns (semillas 11 y 33 no cierran; ver FIRMWARE.md 17.4)
 cd "$HERE/bladeRF/hdl/quartus"
 start=$(date +%s)

@@ -1389,6 +1389,98 @@ suites.senal_eventos = async (ctx) => {
   srv.kill('SIGKILL'); pg.close();
 };
 
+/* N5: persistencia. Marcadores (alta, lista, paleta, banderín sobre el espectro, ir a), histórico de eventos
+ * (GET /api/events con paginación y la búsqueda de la pestaña Decodificadores) y restauración de la sesión
+ * (perfil/canal/decodificadores/marcadores) tras reiniciar el servidor. Grabación real AIS con --replay. */
+suites.persistencia = async (ctx) => {
+  const tmp = `/tmp/n5-e2e-${PO}`; fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
+  const port = 8815 + PO, F = 161975000;
+  const args = ['--port', String(port), '--replay', path.join(ROOT, 'tests/data/real/ais.sigmf-meta'), '--config', 'none', '--state', `${tmp}/session.json`,
+    '--events-dir', `${tmp}/events`, '--recdir', `${tmp}/rec`, '--web', path.join(ROOT, 'web')];
+  let srv = launch(BIN, args);
+  await waitHttp(`http://127.0.0.1:${port}/`);
+  const pg = await openApp(ctx.br, port);
+  const send = (o) => pg.ev(`import('/js/ws.js').then(m=>m.send(${JSON.stringify(o)}))`);
+  // 1) marcadores
+  await pg.ev(`location.hash='receptor'`);
+  await pg.ev(`__app.S.bookmarks.length`);
+  await send({ cmd: 'channel', freq: F, mode: 'nfm', bw: 12500 });
+  await pg.ev(`(()=>{const S=__app.S;return import('/js/receiver.js').then(m=>m.setChannel({freq:${F},mode:'nfm',bw:12500},{user:true}))})()`);
+  await pg.ev(`(()=>{document.querySelector('#bm-name').value='AIS canal A';document.querySelector('#bm-group').value='Marítimo';document.querySelector('#bm-notes').value='prueba e2e';document.querySelector('#bm-add').click();return 0})()`);
+  check('alta de marcador desde la tarjeta del Receptor', await pg.waitFor(`__app.S.bookmarks.length===1`, 4000).then(() => true, () => false));
+  const bm = await pg.ev(`JSON.stringify(__app.S.bookmarks[0])`).then(JSON.parse);
+  check('el marcador guarda nombre, frecuencia, modo, ancho, grupo y notas', bm.name === 'AIS canal A' && bm.freq === F && bm.mode === 'nfm' && bm.bw === 12500 && bm.group === 'Marítimo' && bm.notes === 'prueba e2e', JSON.stringify(bm));
+  check('aparece en la lista agrupada', (await pg.ev(`document.querySelector('#bm-list').textContent`)).includes('AIS canal A') && (await pg.ev(`document.querySelector('#bm-list').textContent`)).includes('Marítimo'));
+  await send({ cmd: 'bookmark_add', name: 'mal', freq: -4 });
+  await sleep(300);
+  check('un marcador inválido se rechaza con un aviso y no se añade', (await pg.ev(`__app.S.bookmarks.length`)) === 1);
+  await pg.ev(`import('/js/receiver.js').then(m=>m.setChannel({freq:162025000,mode:'wfm'},{user:true}))`);
+  await pg.ev(`document.querySelector('#bm-list .bm-go').click()`);
+  check('«ir» sintoniza el marcador (frecuencia, modo, ancho)', await pg.waitFor(`__app.S.chan.freq===${F}&&__app.S.chan.mode==='nfm'&&__app.S.chan.bw===12500`, 3000).then(() => true, () => false));
+  // marca sobre el espectro: banderín azul en la fila del marcador
+  await sleep(300);
+  const px = await pg.ev(`(()=>{const c=document.querySelector('#spec-wrap canvas.ov');const x=Math.round(__app.freqToX(${F}));const d=c.getContext('2d').getImageData(Math.max(0,x+2),20+4,1,1).data;return [d[0],d[1],d[2],d[3]]})()`);
+  check('el espectro dibuja el banderín del marcador', px[3] > 0 && px[2] > 200 && px[0] < 200, px.join(','));
+  // paleta Ctrl+K
+  await pg.ev(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true}));0`);
+  await pg.ev(`(()=>{const i=document.querySelector('#pal-input');i.value='marcador ais';i.dispatchEvent(new Event('input',{bubbles:true}));return 0})()`);
+  check('la paleta ofrece «Ir al marcador: AIS canal A»', (await pg.ev(`document.querySelector('#pal-list').textContent`)).includes('Ir al marcador: AIS canal A'));
+  await pg.ev(`document.querySelector('#palette').close();0`);
+  // 2) eventos e histórico
+  await send({ cmd: 'dec_add', proto: 'ais', freq: F });
+  const got = await pg.waitFor(`__app.S.decList.some(i=>i.proto==='ais'&&i.freq===${F}&&i.events>0)`, 30000).then(() => true, () => false);
+  check('el decodificador AIS produce eventos con --replay', got);
+  const api = async (q) => (await fetch(`http://127.0.0.1:${port}/api/events${q}`)).json();
+  let j = await api('?proto=ais&limit=3');
+  check('GET /api/events devuelve eventos del registro', Array.isArray(j.events) && j.events.length > 0 && j.events.every((e) => e.proto === 'ais'), JSON.stringify(j).slice(0, 160));
+  const total = (await api('?limit=500')).events.length;
+  if (total > 3) {
+    check('paginación: la primera página trae «next»', j.events.length === 3 && typeof j.next === 'string', JSON.stringify(j.next));
+    const j2 = await api(`?proto=ais&limit=3&cursor=${encodeURIComponent(j.next)}`);
+    check('la página siguiente no repite eventos', j2.events.length > 0 && j2.events[0].t >= j.events[2].t && JSON.stringify(j2.events[0]) !== JSON.stringify(j.events[2]));
+  } else check('paginación (pocos eventos todavía)', true);
+  const none = await api('?proto=dmr');
+  check('un protocolo sin eventos devuelve lista vacía', none.events.length === 0 && none.next === null);
+  const r400 = await fetch(`http://127.0.0.1:${port}/api/events?from=ayer`);
+  check('parámetros mal formados → 400 con mensaje', r400.status === 400 && !!(await r400.json()).error);
+  const idx = await (await fetch(`http://127.0.0.1:${port}/api/events/index`)).json();
+  check('GET /api/events/index lista los días con su tamaño', idx.days.length === 1 && idx.days[0].bytes > 0, JSON.stringify(idx).slice(0, 120));
+  // histórico en la interfaz
+  await pg.ev(`location.hash='decoders'`); await sleep(300);
+  await pg.ev(`(()=>{const d=document.querySelector('#ev-hist');d.open=true;document.querySelector('#ev-h-go').click();return 0})()`);
+  check('«Buscar en el histórico» lista eventos del registro', await pg.waitFor(`document.querySelectorAll('#ev-h-list .ev').length>0`, 6000).then(() => true, () => false), await pg.ev(`document.querySelector('#ev-h-info').textContent`));
+  check('muestra el recuento', /evento/.test(await pg.ev(`document.querySelector('#ev-h-info').textContent`)));
+  await pg.ev(`(()=>{document.querySelector('#ev-h-from').value='2020-01-01';document.querySelector('#ev-h-to').value='2020-01-02';document.querySelector('#ev-h-go').click();return 0})()`);
+  check('un rango sin eventos lo dice', await pg.waitFor(`document.querySelectorAll('#ev-h-list .ev').length===0&&/Sin resultados|Ningún evento/.test(document.querySelector('#ev-h-list').textContent+document.querySelector('#ev-h-info').textContent)`, 4000).then(() => true, () => false));
+  // 3) sesión: se escribe sola tras ~2 s y se restaura al reiniciar
+  await pg.ev(`import('/js/receiver.js').then(m=>m.setChannel({freq:${F + 5000},mode:'am',bw:9000},{user:true}))`);
+  await sleep(3500);
+  const sess = fs.existsSync(`${tmp}/session.json`) ? JSON.parse(fs.readFileSync(`${tmp}/session.json`, 'utf8')) : null;
+  check('la sesión se guarda sola (JSON con canal y decodificador manual)', !!sess && sess.channel && sess.channel.freq === F + 5000 && sess.channel.mode === 'am' && sess.decoders.some((d) => d.proto === 'ais' && d.freq === F), JSON.stringify(sess).slice(0, 200));
+  check('los marcadores se guardan en bookmarks.json junto a la sesión', fs.existsSync(`${tmp}/bookmarks.json`) && fs.readFileSync(`${tmp}/bookmarks.json`, 'utf8').includes('AIS canal A'));
+  check('no quedan ficheros .tmp (escritura atómica)', !fs.readdirSync(tmp).some((f) => f.endsWith('.tmp')));
+  pg.close();
+  srv.kill('SIGTERM');
+  for (let i = 0; i < 50 && !srv.exited; i++) await sleep(100);
+  check('el servidor cierra limpio con SIGTERM', srv.exited && /código 0/.test(srv.exited), srv.exited);
+  const lines = fs.readdirSync(`${tmp}/events`).filter((f) => f.endsWith('.idx'));
+  check('al cerrar queda el índice del día', lines.length === 1, lines.join());
+  srv = launch(BIN, args);
+  await waitHttp(`http://127.0.0.1:${port}/`);
+  const pg2 = await openApp(ctx.br, port);
+  check('reiniciar restaura el canal para el primer cliente', await pg2.waitFor(`__app.S.chan.freq===${F + 5000}&&__app.S.chan.mode==='am'`, 5000).then(() => true, () => false), await pg2.ev(`JSON.stringify(__app.S.chan)`));
+  check('reiniciar restaura el decodificador manual', await pg2.waitFor(`__app.S.decList.some(i=>i.proto==='ais'&&i.freq===${F}&&i.owner===0)`, 4000).then(() => true, () => false));
+  check('reiniciar conserva los marcadores', await pg2.waitFor(`__app.S.bookmarks.length===1&&__app.S.bookmarks[0].name==='AIS canal A'`, 3000).then(() => true, () => false));
+  const j3 = await (await fetch(`http://127.0.0.1:${port}/api/events?limit=500`)).json();
+  check('el histórico sobrevive al reinicio', j3.events.length >= total, `${j3.events.length} ≥ ${total}`);
+  await send0(pg2, { cmd: 'bookmark_remove', id: bm.id });
+  check('quitar el marcador lo elimina', await pg2.waitFor(`__app.S.bookmarks.length===0`, 3000).then(() => true, () => false));
+  pg2.close();
+  srv.kill('SIGTERM');
+  fs.rmSync(tmp, { recursive: true, force: true });
+};
+const send0 = (pg, o) => pg.ev(`import('/js/ws.js').then(m=>m.send(${JSON.stringify(o)}))`);
+
 suites.errores = async (ctx) => {
   const all = [...(ctx.pgs || [])];
   check('cero excepciones no capturadas en toda la batería', ctx.allExceptions.length === 0, ctx.allExceptions.slice(0, 3).join(' | '));

@@ -6,7 +6,12 @@
 #   make test             compila y ejecuta tests/test_*.c   (T=ais → solo tests/test_ais.c)
 #   make SAN=1 test       con AddressSanitizer + UBSan
 #   make check            todo con -Werror (en $(BUILD)/check) + todos los tests
-#   make run ARGS="..."   compila y ejecuta
+#   make run              compila y arranca el servidor (puerto aleatorio; imprime la URL)
+#   make run RUN_ARGS="--profile fm"   con opciones propias del servidor
+#   make fpga             carga en la RAM de la FPGA la imagen lab validada (firmware/lab_validada.txt)
+#   make fpga-stock       carga en la RAM de la FPGA la imagen de serie
+#   make fpga-info        versión de la FPGA y datos USB de la placa
+#   make help             lista de objetivos
 #   make clean            borra $(BUILD)
 #
 # Las fuentes se buscan recursivamente en src/: basta con crear el fichero .c.
@@ -74,7 +79,7 @@ else
 endif
 TEST_BINS := $(addprefix $(BUILD)/tests/,$(TESTS))
 
-.PHONY: all test check run clean FORCE webtest
+.PHONY: all test check run fpga fpga-stock fpga-info help clean FORCE webtest
 all: $(BIN)
 
 # Las banderas se guardan en un sello: si cambian (SAN, CUDA, WERROR…) se recompila todo.
@@ -107,8 +112,69 @@ test: $(BIN) $(TEST_BINS)
 check:
 	@$(MAKE) --no-print-directory BUILD=$(BUILD)/check WERROR=1 all test
 
+# --- Servidor y FPGA ------------------------------------------------------
+# La FPGA se carga SOLO en la RAM de la configuración (volátil): al desconectar la placa vuelve la
+# imagen de serie de la flash. La flash NUNCA se escribe desde aquí (ni -L, ni -f, ni autoload).
+FPGA_OUT := firmware/out
+# Imagen lab más reciente por versión (sort -V): 0.16.104 > 0.16.103. Vacía si no hay ninguna compilada.
+# Solo la imagen lab validada (firmware/lab_validada.txt: nombre.rbf y sha256); nunca la mas reciente.
+FPGA_LAB_NAME := $(shell grep -v '^\#' firmware/lab_validada.txt 2>/dev/null | awk 'NF{print $$1; exit}')
+FPGA_LAB_SHA  := $(shell grep -v '^\#' firmware/lab_validada.txt 2>/dev/null | awk 'NF{print $$2; exit}')
+FPGA_LAB_RBF = $(if $(FPGA_LAB_NAME),$(if $(wildcard $(FPGA_OUT)/$(FPGA_LAB_NAME)),$(FPGA_OUT)/$(FPGA_LAB_NAME)))
+FPGA_STOCK_RBF := $(FPGA_OUT)/hosted-xA9-stock-0.16.0.rbf
+
+# Carga en RAM de la imagen $(1), comprobando antes su SHA-256 contra el .sha256 que la acompaña.
+# Se compara solo el hash (la primera columna): el .sha256 de la imagen de serie cita otro nombre de fichero.
+define FPGA_RAM_LOAD
+@f="$(1)"; \
+	if [ -z "$$f" ] || [ ! -f "$$f" ]; then echo "ERROR: no existe la imagen $(1) (en $(FPGA_OUT)/). Nada se ha cargado." >&2; exit 1; fi; \
+	if [ ! -f "$$f.sha256" ]; then echo "ERROR: falta $$f.sha256: sin suma no se carga." >&2; exit 1; fi; \
+	esperada=$$(awk '{print $$1; exit}' "$$f.sha256"); \
+	real=$$(sha256sum "$$f" | awk '{print $$1}'); \
+	if [ "$$esperada" != "$$real" ]; then echo "ERROR: SHA-256 no coincide para $$f (esperada $$esperada, leída $$real). Nada se ha cargado." >&2; exit 1; fi; \
+	echo "Imagen verificada: $$f (sha256 $$real)"; \
+	if systemctl is-active --quiet openwebrx 2>/dev/null; then echo "AVISO: el servicio openwebrx está activo y puede tener la placa abierta; si la carga falla, páralo tú." >&2; fi; \
+	if pgrep -x bladerf-lab >/dev/null 2>&1; then echo "AVISO: bladerf-lab está en ejecución y puede tener la placa abierta." >&2; fi; \
+	echo "Se carga en RAM; la flash no se toca; al desconectar vuelve la de serie."; \
+	bladeRF-cli -l "$$f"
+endef
+
+# Arranca el servidor con la web de este árbol. Sin --port: el puerto es aleatorio y el servidor imprime la URL.
 run: $(BIN)
-	$(BIN) $(ARGS)
+	@if [ -z "$(FPGA_LAB_RBF)" ]; then echo "AVISO: no hay imagen lab validada (firmware/lab_validada.txt y su .rbf en $(FPGA_OUT)/). Se genera con firmware/build_lab.sh (~20 min con Quartus). Arranco igualmente con la imagen de serie." >&2; fi
+	$(BIN) --web web $(RUN_ARGS) $(ARGS)
+
+# Carga en RAM la imagen lab más reciente de firmware/out.
+fpga:
+	@if [ -z "$(FPGA_LAB_RBF)" ]; then echo "ERROR: falta la imagen lab validada (firmware/lab_validada.txt y su .rbf en $(FPGA_OUT)/). Genérala con firmware/build_lab.sh (~20 min con Quartus)." >&2; exit 1; fi
+	@[ "$$(sha256sum $(FPGA_LAB_RBF) | cut -d' ' -f1)" = "$(FPGA_LAB_SHA)" ] || { echo "ERROR: la suma de $(FPGA_LAB_RBF) no coincide con firmware/lab_validada.txt" >&2; exit 1; }
+	$(call FPGA_RAM_LOAD,$(FPGA_LAB_RBF))
+
+# Carga en RAM la imagen de serie (0.16.0) de firmware/out.
+fpga-stock:
+	$(call FPGA_RAM_LOAD,$(FPGA_STOCK_RBF))
+
+# Versión de la FPGA y datos de USB (lee la placa; no escribe nada).
+fpga-info:
+	@command -v bladeRF-cli >/dev/null 2>&1 || { echo "ERROR: bladeRF-cli no está en el PATH." >&2; exit 1; }
+	bladeRF-cli -e version
+	@bladeRF-cli -e info 2>&1 | grep -iE 'fpga|usb|serial|serie|firmware|board|placa|version' || echo "(la salida de 'info' no contiene líneas de FPGA/USB)"
+
+# Lista de objetivos principales.
+help:
+	@echo "Objetivos de BladeRF Lab:"
+	@echo "  make                  compila $(BIN) (CUDA automático si hay nvcc)"
+	@echo "  make CUDA=0           compila sin GPU"
+	@echo "  make run              compila y arranca el servidor web (RUN_ARGS=\"...\" para opciones)"
+	@echo "  make fpga             carga en RAM la FPGA lab validada (la flash no se toca)"
+	@echo "  make fpga-stock       carga en RAM la FPGA de serie 0.16.0 (la flash no se toca)"
+	@echo "  make fpga-info        muestra la versión de la FPGA y los datos USB de la placa"
+	@echo "  make test             compila y ejecuta las pruebas (T=ais → solo una)"
+	@echo "  make check            compilación con -Werror y todas las pruebas"
+	@echo "  make SAN=1 test       pruebas con AddressSanitizer y UBSan"
+	@echo "  make webtest          pruebas E2E de la interfaz web"
+	@echo "  make ci               integración continua local (tests/ci.sh)"
+	@echo "  make clean            borra $(BUILD)"
 
 # Batería E2E de la interfaz web (Chromium por CDP, servidores --replay y mock; ver docs/calidad/QA_WEB.md).
 # SOAK=600 alarga la prueba de fugas a 10 minutos. Usa el binario de BUILD (por defecto el de este make).

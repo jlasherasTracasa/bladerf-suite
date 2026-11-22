@@ -28,6 +28,10 @@
 #include "decoders/nr_phy.h"
 #include "sdr/source.h"
 #include "tx/tx.h"
+#include "util/bookmarks.h"
+#include "util/evlog.h"
+#include "util/persist.h"
+#include "util/session.h"
 #include "tv/tv.h"
 #include "util/json.h"
 #include "util/labels.h"
@@ -44,7 +48,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define DEFAULT_PORT 8090
+#define DEFAULT_PORT 0 /* 0 = puerto libre elegido por el sistema en cada arranque */
 #define MAX_TOKENS 256
 
 /* ======================================================================= */
@@ -78,6 +82,18 @@ typedef struct {
     char fpga_lab_path[512];  /* "" = buscar en fpga_dirs; si no, un .rbf o una carpeta */
     char fpga_dirs_buf[4][600];
     const char *fpga_dirs[5];
+    int cfg_port;             /* clave "port" de la configuración (0 = aleatorio); se conserva al guardar */
+    /* Persistencia (N5): sesión, marcadores y registro de eventos. Nada de esto toca el disco desde el hilo
+     * DSP ni desde el de red: los cambios solo marcan «sucio» y un hilo escribe tras ~2 s (persist.h). */
+    char state_path[600];      /* "" = la sesión no se guarda */
+    char bm_path[600];         /* "" = los marcadores solo viven en memoria */
+    char events_dir[600];      /* "" = registro de eventos desactivado */
+    session_t sess;            /* lo que se guardará; protegido por sess_lock */
+    pthread_mutex_t sess_lock;
+    saver_t *sess_saver, *bm_saver;
+    bookmarks_t *bm;
+    evlog_t *evlog;
+    bool restore_pending;      /* el primer cliente recibe el canal restaurado */
 } app_t;
 
 static volatile sig_atomic_t g_stop;
@@ -266,6 +282,9 @@ static void load_fpga_cfg(const char *path, app_t *a)
     jtok_t t[128];
     if (json_parse(buf, n, t, 128) >= 1 && t[0].type == J_OBJ) {
         bool b;
+        double pv;
+        if (num_in(buf, t, "port", 0, 65535, &pv) > 0)
+            a->cfg_port = (int)pv;
         if (get_bool(buf, t, "fpga_lab", &b)) {
             a->fpga_lab_on = b;
         } else {
@@ -300,6 +319,8 @@ static void save_config(void *ctx, const engine_cfg_t *c)
         sb_puts(&sb, ",\n");
     } else
         sb_puts(&sb, "  \"fpga_lab\": true,\n");
+    if (a->cfg_port > 0)
+        sb_printf(&sb, "  \"port\": %d,\n", a->cfg_port);
     if (c->loc_valid)
         sb_printf(&sb, "  \"loc\": {\"lat\": %.6f, \"lon\": %.6f}\n}\n", c->lat, c->lon);
     else
@@ -325,6 +346,146 @@ static void save_config(void *ctx, const engine_cfg_t *c)
 }
 
 /* ======================================================================= */
+/*  Sesión y marcadores persistentes (N5)                                  */
+/* ======================================================================= */
+/* Hilo del guardado diferido: arma la sesión con lo que el motor tiene ahora (centro, tasa, ganancia) y la
+ * escribe de forma atómica. Aquí solo se lee estado; el DSP no participa. */
+static void sess_write(void *ctx)
+{
+    app_t *a = ctx;
+    if (!a->state_path[0])
+        return;
+    session_t s;
+    pthread_mutex_lock(&a->sess_lock);
+    s = a->sess;
+    pthread_mutex_unlock(&a->sess_lock);
+    engine_cfg_t c;
+    engine_get_config(a->eng, &c);
+    if (a->can_tune) {
+        s.has_rx = true;
+        s.center_hz = c.center_hz;
+        s.rate = c.rate;
+    }
+    s.has_gain = true;
+    s.gain_db = c.gain_db;
+    snprintf(s.gain_mode, sizeof s.gain_mode, "%.11s", gain_mode_name(c.gain_mode));
+    if (session_save(a->state_path, &s) < 0)
+        LOG_W("No se pudo guardar la sesión en %s: %s", a->state_path, strerror(errno));
+}
+
+static void sess_touch(app_t *a) { saver_touch(a->sess_saver); }
+
+static void bm_write(void *ctx)
+{
+    app_t *a = ctx;
+    if (a->bm_path[0] && bm_save(a->bm, a->bm_path) < 0)
+        LOG_W("No se pudieron guardar los marcadores en %s: %s", a->bm_path, strerror(errno));
+}
+
+/* Un cambio manual de centro/tasa (o la TV) saca de la configuración de perfil: la sesión deja de nombrarlo. */
+static void sess_clear_profile(app_t *a)
+{
+    pthread_mutex_lock(&a->sess_lock);
+    a->sess.profile[0] = '\0';
+    pthread_mutex_unlock(&a->sess_lock);
+    sess_touch(a);
+}
+
+static void sess_set_profile(app_t *a, const char *id)
+{
+    pthread_mutex_lock(&a->sess_lock);
+    snprintf(a->sess.profile, sizeof a->sess.profile, "%.31s", id);
+    pthread_mutex_unlock(&a->sess_lock);
+    sess_touch(a);
+}
+
+static void sess_set_chan(app_t *a, const chan_params_t *p)
+{
+    pthread_mutex_lock(&a->sess_lock);
+    session_t *s = &a->sess;
+    s->has_chan = true;
+    s->chan_freq_hz = p->freq_hz;
+    snprintf(s->chan_mode, sizeof s->chan_mode, "%.7s", mode_name(p->mode));
+    s->chan_bw_hz = p->bw_hz;
+    s->chan_sq_on = !isnan(p->squelch_db);
+    s->chan_sq_db = s->chan_sq_on ? p->squelch_db : 0.f;
+    pthread_mutex_unlock(&a->sess_lock);
+    sess_touch(a);
+}
+
+/* Registra un decodificador manual (owner 0) vivo en la sesión. */
+static void sess_dec_add(app_t *a, int inst, const char *proto, int64_t freq, const char *opts)
+{
+    pthread_mutex_lock(&a->sess_lock);
+    session_dec_add(&a->sess, inst, proto, freq, opts);
+    pthread_mutex_unlock(&a->sess_lock);
+    sess_touch(a);
+}
+
+/* Aplica al primer cliente el canal restaurado y se lo cuenta a la web (mensaje "session"): la web envía su
+ * propio canal al conectar y, sin este aviso, pisaría el restaurado con el de por defecto. */
+static void restore_channel_for(app_t *a, int client)
+{
+    session_t s;
+    pthread_mutex_lock(&a->sess_lock);
+    bool go = a->restore_pending && a->sess.has_chan;
+    a->restore_pending = false;
+    s = a->sess;
+    pthread_mutex_unlock(&a->sess_lock);
+    if (!go)
+        return;
+    chan_params_t p;
+    if (!engine_get_channel(a->eng, client, &p))
+        return;
+    int m = mode_from_name(s.chan_mode);
+    if (m < 0)
+        return;
+    p.mode = (demod_mode_t)m;
+    p.freq_hz = s.chan_freq_hz;
+    p.bw_hz = s.chan_bw_hz > 0 ? CLAMP(s.chan_bw_hz, 100, mode_max_bw(p.mode)) : mode_default_bw(p.mode);
+    p.squelch_db = s.chan_sq_on ? s.chan_sq_db : NAN;
+    engine_set_channel(a->eng, client, &p);
+    sb_t sb = {0};
+    sb_printf(&sb, "{\"type\":\"session\",\"restored\":true,\"channel\":{\"freq\":%lld,\"mode\":\"%s\",\"bw\":%d,\"squelch\":",
+              (long long)p.freq_hz, mode_name(p.mode), p.bw_hz);
+    if (s.chan_sq_on)
+        sb_json_num(&sb, s.chan_sq_db, 1);
+    else
+        sb_puts(&sb, "null");
+    sb_puts(&sb, "}}");
+    send_sb(a, client, &sb);
+}
+
+/* GET /api/events y /api/events/index (hilo de red). */
+static int on_api(void *app, const char *path, const char *query, sb_t *body)
+{
+    app_t *a = app;
+    char err[200];
+    if (!a->events_dir[0]) {
+        sb_puts(body, "{\"error\":\"registro de eventos desactivado\"}");
+        return 404;
+    }
+    if (strcmp(path, "/api/events/index") == 0) {
+        if (a->evlog)
+            evlog_index_json(a->evlog, body);
+        else
+            sb_puts(body, "{\"days\":[]}");
+        return 200;
+    }
+    if (strcmp(path, "/api/events") != 0)
+        return 0;
+    evq_t q;
+    if (evq_from_query(query, &q, err, sizeof err) < 0 || evlog_query(a->events_dir, &q, body, err, sizeof err) < 0) {
+        sb_clear(body);
+        sb_puts(body, "{\"error\":");
+        sb_json_str(body, err);
+        sb_puts(body, "}");
+        return 400;
+    }
+    return 200;
+}
+
+/* ======================================================================= */
 /*  Eventos de decodificadores: --print y --log-events                     */
 /* ======================================================================= */
 static void on_dec_event(void *ctx, const char *line)
@@ -342,6 +503,8 @@ static void on_dec_event(void *ctx, const char *line)
         fflush(a->log_events);
     }
     pthread_mutex_unlock(&a->out_lock);
+    if (a->evlog)
+        evlog_append(a->evlog, line, strlen(line));
     if (a->labels)
         labels_on_event(a->labels, line);
 }
@@ -404,14 +567,24 @@ static void cmd_config(app_t *a, const char *js, const jtok_t *t)
         dec_host_set_location(a->host, c.loc_valid, c.lat, c.lon);
     }
     /* Un cambio manual de centro o tasa saca de la configuración de perfil */
-    if (f & (CFG_CENTER | CFG_RATE))
+    if (f & (CFG_CENTER | CFG_RATE)) {
         engine_set_profile(a->eng, NULL);
+        sess_clear_profile(a);
+    }
     if (f)
         engine_request(a->eng, &c, f);
+    if (f & (CFG_CENTER | CFG_RATE | CFG_GAIN))
+        sess_touch(a);
     if (has_ssrc) {
         char err[200];
-        if (engine_set_spectrum_src(a->eng, ssrc, err, sizeof err) < 0)
+        if (engine_set_spectrum_src(a->eng, ssrc, err, sizeof err) < 0) {
             send_error(a, -1, err);
+        } else {
+            pthread_mutex_lock(&a->sess_lock);
+            snprintf(a->sess.spectrum_src, sizeof a->sess.spectrum_src, "%.7s", ssrc);
+            pthread_mutex_unlock(&a->sess_lock);
+            sess_touch(a);
+        }
     }
 }
 
@@ -446,6 +619,7 @@ static void cmd_channel(app_t *a, int client, const char *js, const jtok_t *t)
     if (get_bool(js, t, "stereo", &b)) p.stereo = b;
     if (get_bool(js, t, "audio", &b)) p.audio_on = b;
     engine_set_channel(a->eng, client, &p);
+    sess_set_chan(a, &p);
 }
 
 /* "file" (por defecto), "loopback" o "air"; cualquier otra cosa es un error (no se degrada en silencio). */
@@ -611,6 +785,7 @@ static int tv_op_tune(void *app, int64_t freq, char *err, size_t errlen)
     c.rate = 10000000;
     c.rf_bw = 8000000;
     engine_set_profile(a->eng, NULL);
+    sess_clear_profile(a);
     engine_request(a->eng, &c, CFG_CENTER | CFG_RATE | CFG_RFBW);
     return dec_host_add(a->host, "tdt", freq, NULL, 2, err, errlen);
 }
@@ -644,6 +819,8 @@ static void on_text(void *app, int client, const char *msg, size_t len)
             send_error(a, client, "perfil desconocido");
         else {
             int pr = profile_apply(p, a->eng, a->host, client, err, sizeof err);
+            if (pr >= 0)
+                sess_set_profile(a, p->id);
             if (pr < 0) {
                 send_error(a, client, err);
             } else if (pr == 1) {
@@ -675,18 +852,58 @@ static void on_text(void *app, int client, const char *msg, size_t len)
                 send_error(a, client, "dec_add: 'proto' y 'freq' son obligatorios");
         } else {
             char *opts = get_obj_text(msg, t, "opts");
-            if (dec_host_add(a->host, proto, (int64_t)v, opts, 0, err, sizeof err) < 0)
+            int inst = dec_host_add(a->host, proto, (int64_t)v, opts, 0, err, sizeof err);
+            if (inst < 0)
                 send_error(a, client, err);
+            else
+                sess_dec_add(a, inst, proto, (int64_t)v, opts);
             free(opts);
         }
     } else if (strcmp(cmd, "dec_remove") == 0) {
-        if (num_in(msg, t, "inst", 0, 1e6, &v) <= 0 || dec_host_remove(a->host, (int)v) < 0)
+        if (num_in(msg, t, "inst", 0, 1e6, &v) <= 0 || dec_host_remove(a->host, (int)v) < 0) {
             send_error(a, client, "dec_remove: instancia inexistente");
+        } else {
+            pthread_mutex_lock(&a->sess_lock);
+            session_dec_remove(&a->sess, (int)v);
+            pthread_mutex_unlock(&a->sess_lock);
+            sess_touch(a);
+        }
     } else if (strcmp(cmd, "dec_tune") == 0) {
         double f;
         if (num_in(msg, t, "inst", 0, 1e6, &v) <= 0 || num_in(msg, t, "freq", 0, 6e9, &f) <= 0 ||
-            dec_host_retune(a->host, (int)v, (int64_t)f) < 0)
+            dec_host_retune(a->host, (int)v, (int64_t)f) < 0) {
             send_error(a, client, "dec_tune: instancia o frecuencia no válida");
+        } else {
+            pthread_mutex_lock(&a->sess_lock);
+            session_dec_retune(&a->sess, (int)v, (int64_t)f);
+            pthread_mutex_unlock(&a->sess_lock);
+            sess_touch(a);
+        }
+    } else if (strcmp(cmd, "bookmark_add") == 0) {
+        /* {"cmd":"bookmark_add","name","freq"[,"mode","bw","notes","group","id"]}; con "id" existente lo edita */
+        if (bm_add_json(a->bm, msg, t, 0, err, sizeof err) < 0) {
+            send_error(a, client, err);
+        } else {
+            sb_t sb = {0};
+            bm_json(a->bm, &sb);
+            server_send_text(a->srv, -1, sb.data, sb.len);
+            sb_free(&sb);
+            saver_touch(a->bm_saver);
+        }
+    } else if (strcmp(cmd, "bookmark_remove") == 0) {
+        if (num_in(msg, t, "id", 1, 1e9, &v) <= 0 || bm_remove(a->bm, (int)v) < 0) {
+            send_error(a, client, "bookmark_remove: marcador inexistente");
+        } else {
+            sb_t sb = {0};
+            bm_json(a->bm, &sb);
+            server_send_text(a->srv, -1, sb.data, sb.len);
+            sb_free(&sb);
+            saver_touch(a->bm_saver);
+        }
+    } else if (strcmp(cmd, "bookmark_list") == 0) {
+        sb_t sb = {0};
+        bm_json(a->bm, &sb);
+        send_sb(a, client, &sb);
     } else if (strcmp(cmd, "record") == 0) {
         bool on = false;
         get_bool(msg, t, "on", &on);
@@ -773,6 +990,9 @@ static void on_open(void *app, int client)
     dec_host_send_snapshot(a->host, client);
     if (a->tv)
         tv_send_snapshot(a->tv, client);
+    bm_json(a->bm, &sb);
+    send_sb(a, client, &sb);
+    restore_channel_for(a, client);
 }
 
 static void on_close(void *app, int client) { engine_remove_client(((app_t *)app)->eng, client); }
@@ -838,13 +1058,20 @@ static void usage(const char *prog)
     printf("%s %s — servidor SDR para bladeRF 2.0 micro\n\n"
            "Uso: %s [opciones]\n\n"
            "  --host IP            dirección de escucha (127.0.0.1; 0.0.0.0 para la LAN)\n"
-           "  --port N             puerto HTTP/WebSocket (%d)\n"
+           "  --port N             puerto HTTP/WebSocket (por omisión uno libre y aleatorio en cada arranque;\n"
+           "                       la URL completa se imprime al arrancar)\n"
            "  --serial S           número de serie del bladeRF\n"
            "  --replay FICHERO     reproduce un .sigmf-meta/.cs16/.cs8/.cu8 en bucle (sin hardware)\n"
            "  --rate Hz --freq Hz  tasa y frecuencia central (en ficheros crudos, su tasa y centro)\n"
            "  --no-gpu             espectro en CPU\n"
            "  --web DIR            carpeta de la interfaz web (por defecto web/)\n"
            "  --recdir DIR         carpeta de grabaciones (recordings/)\n"
+           "  --state FICHERO      sesión (perfil, canal, decodificadores…) que se restaura al arrancar\n"
+           "                       (junto a la configuración: session.json; 'none' = sin sesión)\n"
+           "  --no-restore         no restaura la sesión guardada (sí la sigue guardando)\n"
+           "  --events-dir DIR     registro diario de eventos (events_AAAAMMDD.jsonl; por omisión junto a la\n"
+           "                       configuración o en <recdir>/events); consulta en GET /api/events\n"
+           "  --events-max-mb N    límite de disco del registro (512; 0 = sin límite): borra los días más antiguos\n"
            "  --config FICHERO     configuración persistente (~/.config/bladerf-lab/config.json; 'none' = sin)\n"
            "  --fpga-lab[=RUTA]    carga la imagen de FPGA lab en la RAM de la placa si no es ya la lab (por defecto;\n"
            "                       RUTA = .rbf o carpeta; firmware/out si se omite). Volátil: la flash no se toca\n"
@@ -852,7 +1079,7 @@ static void usage(const char *prog)
            "  --profile ID         aplica un perfil al arrancar\n"
            "  --decode ID[@Hz]     añade un decodificador (repetible)\n"
            "  --print              imprime los eventos de decodificadores por stdout (JSONL)\n"
-           "  --log-events DIR     guarda los eventos en DIR/events_<fecha>.jsonl\n"
+           "  --log-events DIR     = --events-dir DIR (registro diario DIR/events_AAAAMMDD.jsonl)\n"
            "  --replay-fast        con --replay: sin ritmo real ni bucle, sin descartar bloques (contrapresion);\n"
            "                       al acabar el fichero vacia las colas y sale con 0\n"
            "  --labels F.sigmf-meta  con --replay: escribe anotaciones SigMF en tres niveles (verified/unknown/\n"
@@ -866,13 +1093,13 @@ static void usage(const char *prog)
            "  --callsign C         indicativo de radioaficionado\n"
            "  --tx-max-gain dB     ganancia máxima de TX (0)\n"
            "  -v                   mensajes de depuración\n",
-           APP_NAME, APP_VERSION, prog, DEFAULT_PORT);
+           APP_NAME, APP_VERSION, prog);
 }
 
 enum {
     O_HOST = 256, O_PORT, O_SERIAL, O_REPLAY, O_RATE, O_FREQ, O_NOGPU, O_WEB, O_RECDIR, O_CONFIG, O_PROFILE,
     O_DECODE, O_PRINT, O_LOGEV, O_DURATION, O_GEN, O_GENP, O_GENF, O_GENC, O_GENR, O_OUT, O_ETX, O_ETXA, O_CALL,
-    O_TXG, O_TVTS, O_RFAST, O_LABELS, O_FPGALAB, O_NOFPGALAB
+    O_TXG, O_TVTS, O_RFAST, O_LABELS, O_FPGALAB, O_NOFPGALAB, O_STATE, O_NORESTORE, O_EVDIR, O_EVMAX
 };
 
 static const struct option LONGOPTS[] = {
@@ -882,7 +1109,8 @@ static const struct option LONGOPTS[] = {
     {"print", 0, 0, O_PRINT}, {"log-events", 1, 0, O_LOGEV}, {"duration", 1, 0, O_DURATION}, {"gen", 1, 0, O_GEN},
     {"gen-params", 1, 0, O_GENP}, {"gen-freq", 1, 0, O_GENF}, {"gen-center", 1, 0, O_GENC},
     {"gen-rate", 1, 0, O_GENR}, {"out", 1, 0, O_OUT}, {"enable-tx", 0, 0, O_ETX}, {"enable-tx-air", 0, 0, O_ETXA},
-    {"callsign", 1, 0, O_CALL}, {"tx-max-gain", 1, 0, O_TXG}, {"tv-ts", 1, 0, O_TVTS}, {"replay-fast", 0, 0, O_RFAST}, {"labels", 1, 0, O_LABELS}, {"fpga-lab", 2, 0, O_FPGALAB}, {"no-fpga-lab", 0, 0, O_NOFPGALAB}, {"help", 0, 0, 'h'}, {0, 0, 0, 0},
+    {"callsign", 1, 0, O_CALL}, {"tx-max-gain", 1, 0, O_TXG}, {"tv-ts", 1, 0, O_TVTS}, {"replay-fast", 0, 0, O_RFAST}, {"labels", 1, 0, O_LABELS}, {"fpga-lab", 2, 0, O_FPGALAB}, {"no-fpga-lab", 0, 0, O_NOFPGALAB}, {"state", 1, 0, O_STATE}, {"no-restore", 0, 0, O_NORESTORE}, {"events-dir", 1, 0, O_EVDIR},
+    {"events-max-mb", 1, 0, O_EVMAX}, {"help", 0, 0, 'h'}, {0, 0, 0, 0},
 };
 
 static bool is_dir(const char *p)
@@ -973,11 +1201,15 @@ int main(int argc, char **argv)
     const char *cfg_arg = NULL, *profile_id = NULL, *logev = NULL, *gen = NULL, *gen_params = NULL, *out = NULL;
     const char *decodes[32], *tv_ts = NULL;
     int ndec = 0, port = DEFAULT_PORT;
+    bool port_cli = false;
     int64_t rate_opt = 0, freq_opt = 0, gen_freq = 0, gen_center = 0, gen_rate = 0;
     bool no_gpu = false, print = false, replay_fast = false;
     const char *labels_path = NULL;
     int fl_cli = 0;              /* --fpga-lab = 1, --no-fpga-lab = 2 (mandan sobre la configuración) */
     const char *fl_path = NULL;
+    const char *state_arg = NULL, *evdir_arg = NULL;
+    bool no_restore = false;
+    long ev_max_mb = 512;
     double duration = 0;
     tx_policy_t pol = {0};
     int c;
@@ -985,7 +1217,14 @@ int main(int argc, char **argv)
     while ((c = getopt_long(argc, argv, "vh", LONGOPTS, NULL)) != -1) {
         switch (c) {
         case O_HOST: host = optarg; break;
-        case O_PORT: port = atoi(optarg); break;
+        case O_PORT: {
+            char *e;
+            long pv = strtol(optarg, &e, 10);
+            if (*e || e == optarg || pv < 0 || pv > 65535) { fprintf(stderr, "--port no válido (0..65535; 0 = aleatorio)\n"); return 2; }
+            port = (int)pv;
+            port_cli = true;
+            break;
+        }
         case O_SERIAL: serial = optarg; break;
         case O_REPLAY: replay = optarg; break;
         case O_RATE: if (!parse_hz(optarg, &rate_opt)) { fprintf(stderr, "--rate no válido\n"); return 2; } break;
@@ -1011,6 +1250,10 @@ int main(int argc, char **argv)
         case O_LABELS: labels_path = optarg; replay_fast = true; break;
         case O_FPGALAB: fl_cli = 1; fl_path = optarg; break;
         case O_NOFPGALAB: fl_cli = 2; break;
+        case O_STATE: state_arg = optarg; break;
+        case O_NORESTORE: no_restore = true; break;
+        case O_EVDIR: evdir_arg = optarg; break;
+        case O_EVMAX: ev_max_mb = atol(optarg); if (ev_max_mb < 0) ev_max_mb = 0; break;
         case O_ETX: pol.enabled = true; break;
         case O_ETXA: pol.air = true; pol.enabled = true; break;
         case O_CALL: snprintf(pol.callsign, sizeof pol.callsign, "%s", optarg); break;
@@ -1027,6 +1270,7 @@ int main(int argc, char **argv)
     static app_t app;
     memset(&app, 0, sizeof app);
     pthread_mutex_init(&app.out_lock, NULL);
+    pthread_mutex_init(&app.sess_lock, NULL);
     app.print_events = print;
     app.fpga_lab_on = true;
 
@@ -1046,6 +1290,8 @@ int main(int argc, char **argv)
         load_config(app.cfg_path, &cfg);
     if (app.cfg_path[0])
         load_fpga_cfg(app.cfg_path, &app);
+    if (!port_cli && app.cfg_port > 0)
+        port = app.cfg_port; /* --port manda; la sesión nunca fija el puerto */
     if (fl_cli == 1) {
         app.fpga_lab_on = true;
         snprintf(app.fpga_lab_path, sizeof app.fpga_lab_path, "%s", fl_path ? fl_path : "");
@@ -1060,6 +1306,72 @@ int main(int argc, char **argv)
     }
     if (freq_opt && !replay) cfg.center_hz = freq_opt;
     if (rate_opt && !replay) cfg.rate = (uint32_t)rate_opt;
+
+    /* --- persistencia (N5): rutas de sesión, marcadores y registro de eventos --- */
+    {
+        char cfgdir[600] = "";
+        if (app.cfg_path[0]) {
+            snprintf(cfgdir, sizeof cfgdir, "%s", app.cfg_path);
+            char *sl = strrchr(cfgdir, '/');
+            if (sl) *sl = '\0'; else snprintf(cfgdir, sizeof cfgdir, ".");
+        }
+        if (state_arg && strcmp(state_arg, "none") == 0)
+            app.state_path[0] = '\0';
+        else if (state_arg)
+            snprintf(app.state_path, sizeof app.state_path, "%s", state_arg);
+        else if (cfgdir[0])
+            snprintf(app.state_path, sizeof app.state_path, "%s/session.json", cfgdir);
+        char base[600] = "";
+        if (app.state_path[0]) {
+            snprintf(base, sizeof base, "%s", app.state_path);
+            char *sl = strrchr(base, '/');
+            if (sl) *sl = '\0'; else snprintf(base, sizeof base, ".");
+        } else if (cfgdir[0])
+            snprintf(base, sizeof base, "%s", cfgdir);
+        if (base[0])
+            snprintf(app.bm_path, sizeof app.bm_path, "%s/bookmarks.json", base);
+        if (evdir_arg)
+            snprintf(app.events_dir, sizeof app.events_dir, "%s", evdir_arg);
+        else if (logev)
+            snprintf(app.events_dir, sizeof app.events_dir, "%s", logev);
+        else if (base[0])
+            snprintf(app.events_dir, sizeof app.events_dir, "%s/events", base);
+        else
+            snprintf(app.events_dir, sizeof app.events_dir, "%s/events", recdir);
+    }
+    session_t loaded;
+    bool have_loaded = false;
+    if (app.state_path[0] && !no_restore) {
+        int sr = session_load(app.state_path, &loaded);
+        if (sr == 0) {
+            have_loaded = true;
+            /* Solo lo que la línea de órdenes no fija: --freq/--rate/--profile mandan sobre la sesión */
+            if (loaded.has_rx && !replay && !freq_opt && !rate_opt && !profile_id) {
+                cfg.center_hz = loaded.center_hz;
+                cfg.rate = loaded.rate;
+            }
+            gain_mode_t gm;
+            if (loaded.has_gain)
+                cfg.gain_db = loaded.gain_db;
+            if (loaded.gain_mode[0] && gain_mode_parse(loaded.gain_mode, &gm))
+                cfg.gain_mode = gm;
+        } else if (sr < 0) {
+            char bad[640];
+            snprintf(bad, sizeof bad, "%.600s.corrupt", app.state_path);
+            rename(app.state_path, bad); /* se conserva para inspeccionarlo; se arranca limpio */
+            LOG_W("La sesión %s estaba corrupta: se arranca sin restaurar (copia en %s)", app.state_path, bad);
+        }
+    }
+    app.bm = bm_create();
+    if (!app.bm) {
+        fprintf(stderr, "Sin memoria al iniciar\n");
+        return 1;
+    }
+    if (app.bm_path[0]) {
+        int br = bm_load(app.bm, app.bm_path);
+        if (br < 0)
+            LOG_W("Marcadores %s ilegibles: se empieza sin marcadores", app.bm_path);
+    }
 
     /* --- fuente --- */
     char err[300] = "";
@@ -1099,7 +1411,8 @@ int main(int argc, char **argv)
         snprintf(webroot, sizeof webroot, "%s", web);
     else
         find_webroot(argv[0], webroot, sizeof webroot);
-    server_callbacks_t cb = {.on_open = on_open, .on_text = on_text, .on_close = on_close, .on_status = on_status};
+    server_callbacks_t cb = {.on_open = on_open, .on_text = on_text, .on_close = on_close, .on_status = on_status,
+                               .on_api = on_api};
     app.srv = server_create(host, port, webroot, recdir, &cb, &app, err, sizeof err);
     if (!app.srv) {
         fprintf(stderr, "No se pudo iniciar el servidor: %s\n", err);
@@ -1156,21 +1469,57 @@ int main(int argc, char **argv)
     engine_cfg_t eff;
     engine_get_config(app.eng, &eff);
     dec_host_set_location(app.host, eff.loc_valid, eff.lat, eff.lon);
+    /* Registro de eventos diario y rotado (siempre activo; --log-events DIR solo elige el directorio) */
+    app.evlog = evlog_open(app.events_dir, (uint64_t)ev_max_mb << 20);
+    if (app.evlog)
+        LOG_I("Registro de eventos en %s (límite %ld MB)", app.events_dir, ev_max_mb);
+    else
+        LOG_W("No se pudo abrir el registro de eventos en %s", app.events_dir);
     dec_host_on_event(app.host, on_dec_event, &app);
-    if (logev) {
-        mkdir_p(logev);
-        mkdir(logev, 0755);
-        char path[700];
-        time_t now = time(NULL);
-        struct tm tm;
-        localtime_r(&now, &tm);
-        snprintf(path, sizeof path, "%s/events_%04d%02d%02d_%02d%02d%02d.jsonl", logev, tm.tm_year + 1900, tm.tm_mon + 1,
-                 tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
-        app.log_events = fopen(path, "a");
-        if (!app.log_events)
-            LOG_W("No se pudo abrir %s: %s", path, strerror(errno));
-        else
-            LOG_I("Registrando eventos en %s", path);
+    app.sess_saver = saver_create(2.0, sess_write, &app);
+    app.bm_saver = saver_create(2.0, bm_write, &app);
+
+    if (have_loaded && loaded.has_rx) { /* con una fuente de fichero se conserva lo que había (sess_write lo pisa si sintoniza) */
+        app.sess.has_rx = true;
+        app.sess.center_hz = loaded.center_hz;
+        app.sess.rate = loaded.rate;
+    }
+    if (have_loaded) {
+        /* Restaurar: el perfil (si lo había y no se pidió otro), el canal para el primer cliente y los
+         * decodificadores manuales. --profile y --decode tienen prioridad sobre la sesión. */
+        if (!profile_id && loaded.profile[0]) {
+            const profile_t *rp = profile_find(loaded.profile);
+            if (rp && profile_apply(rp, app.eng, app.host, -1, err, sizeof err) >= 0) {
+                sess_set_profile(&app, rp->id);
+                LOG_I("Sesión restaurada: perfil %s", rp->id);
+            }
+        }
+        if (!profile_id && loaded.has_chan) {
+            pthread_mutex_lock(&app.sess_lock);
+            app.sess.has_chan = true;
+            app.sess.chan_freq_hz = loaded.chan_freq_hz;
+            snprintf(app.sess.chan_mode, sizeof app.sess.chan_mode, "%.7s", loaded.chan_mode);
+            app.sess.chan_bw_hz = loaded.chan_bw_hz;
+            app.sess.chan_sq_on = loaded.chan_sq_on;
+            app.sess.chan_sq_db = loaded.chan_sq_db;
+            app.restore_pending = true;
+            pthread_mutex_unlock(&app.sess_lock);
+        }
+        if (loaded.spectrum_src[0]) {
+            pthread_mutex_lock(&app.sess_lock);
+            snprintf(app.sess.spectrum_src, sizeof app.sess.spectrum_src, "%.7s", loaded.spectrum_src);
+            pthread_mutex_unlock(&app.sess_lock);
+        }
+        if (!profile_id && ndec == 0) {
+            for (int i = 0; i < loaded.ndec; i++) {
+                const sess_dec_t *d = &loaded.dec[i];
+                int inst = dec_host_add(app.host, d->proto, d->freq_hz, d->opts[0] ? d->opts : NULL, 0, err, sizeof err);
+                if (inst < 0)
+                    LOG_W("Sesión: no se pudo restaurar %s@%lld: %s", d->proto, (long long)d->freq_hz, err);
+                else
+                    sess_dec_add(&app, inst, d->proto, d->freq_hz, d->opts[0] ? d->opts : NULL);
+            }
+        }
     }
 
     if (profile_id) {
@@ -1179,7 +1528,8 @@ int main(int argc, char **argv)
             fprintf(stderr, "Perfil desconocido: %s\n", profile_id);
             return 2;
         }
-        profile_apply(p, app.eng, app.host, -1, err, sizeof err);
+        if (profile_apply(p, app.eng, app.host, -1, err, sizeof err) >= 0)
+            sess_set_profile(&app, p->id);
     }
     for (int i = 0; i < ndec; i++) {
         char spec[120], *at;
@@ -1195,10 +1545,12 @@ int main(int argc, char **argv)
         const decoder_desc_t *d = decoder_find(spec);
         if (d && d->kind == DEC_WIDE && f == 0)
             f = source_frequency(app.src);
-        if (dec_host_add(app.host, spec, f, NULL, 0, err, sizeof err) < 0) {
+        int inst = dec_host_add(app.host, spec, f, NULL, 0, err, sizeof err);
+        if (inst < 0) {
             fprintf(stderr, "--decode %s: %s\n", decodes[i], err);
             return 2;
         }
+        sess_dec_add(&app, inst, spec, f, NULL);
     }
 
     /* --- señales y arranque --- */
@@ -1211,10 +1563,25 @@ int main(int argc, char **argv)
     g_srv = app.srv;
 
     LOG_I("%s %s — %s (%s)", APP_NAME, APP_VERSION, source_info(app.src)->board, source_info(app.src)->kind);
-    LOG_I("Interfaz en http://%s:%d/  (web: %s, grabaciones: %s)", host, port, webroot, recdir);
+    /* El puerto real (aleatorio si no se pidió uno) y la URL completa, bien visibles. Con --print stdout lleva
+     * JSONL de eventos: el aviso va entonces solo a stderr. */
+    {
+        int real = server_port(app.srv);
+        const char *shown = strcmp(host, "0.0.0.0") == 0 ? "127.0.0.1" : host;
+        LOG_I("Interfaz en http://%s:%d/  (web: %s, grabaciones: %s)", shown, real, webroot, recdir);
+        FILE *o = print ? stderr : stdout;
+        fprintf(o, "\n  ===================================================\n  BladeRF Lab escuchando en:  http://%s:%d/\n  ===================================================\n\n", shown, real);
+        fflush(o);
+    }
     if (engine_start(app.eng) != 0) {
         fprintf(stderr, "No se pudo arrancar el motor DSP\n");
         return 1;
+    }
+    if (have_loaded && loaded.spectrum_src[0] && strcmp(loaded.spectrum_src, "cpu") != 0 &&
+        strcmp(loaded.spectrum_src, "gpu") != 0) {
+        char serr[200];
+        if (engine_set_spectrum_src(app.eng, loaded.spectrum_src, serr, sizeof serr) < 0)
+            LOG_W("Sesión: fuente de espectro %s no restaurada: %s", loaded.spectrum_src, serr);
     }
     pthread_t fin;
     bool fin_started = false;
@@ -1257,6 +1624,11 @@ int main(int argc, char **argv)
             fprintf(stderr, "%s: %d verified, %d unknown, %d gap (empty implicito)\n", labels_path, nv, nu, ng);
         }
     }
+    /* Vuelca lo pendiente de la sesión y los marcadores (el motor está parado pero aún existe) */
+    saver_destroy(app.sess_saver);
+    saver_destroy(app.bm_saver);
+    app.sess_saver = NULL;
+    app.bm_saver = NULL;
     dec_host_destroy(app.host);
     tv_destroy(app.tv);
     tx_destroy(app.tx);
@@ -1266,6 +1638,8 @@ int main(int argc, char **argv)
     source_close(app.src);
     if (app.log_events)
         fclose(app.log_events);
+    evlog_close(app.evlog);
+    bm_destroy(app.bm);
     labels_destroy(app.labels);
     return rc;
 }

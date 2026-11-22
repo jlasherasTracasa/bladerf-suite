@@ -643,6 +643,50 @@ static bool image_name_parts(const char *path, char *model, size_t ml, char *ver
     return true;
 }
 
+
+/* Imagen lab validada (firmware/lab_validada.txt). Una línea «nombre.rbf sha256» (# = comentario). Solo el orquestador
+ * la edita, tras probar la imagen en placa: así una compilación en curso de firmware/out nunca se carga sola.
+ * Se busca en cada carpeta candidata y en su padre (firmware/out → firmware/). 0 si hay registro y el fichero existe
+ * junto a él (o en la carpeta candidata); name = ruta completa; sha = hexadecimal en minúsculas. */
+static int read_validated(const char *const *dirs, char *file, size_t fl, char *sha, bool *have_record)
+{
+    *have_record = false;
+    for (int i = 0; dirs && dirs[i]; i++) {
+        for (int up = 0; up < 2; up++) {
+            char rec[600];
+            snprintf(rec, sizeof rec, up ? "%.500s/../lab_validada.txt" : "%.500s/lab_validada.txt", dirs[i]);
+            FILE *f = fopen(rec, "r");
+            if (!f)
+                continue;
+            char line[400], nm[256], hx[128];
+            bool got = false;
+            while (fgets(line, sizeof line, f)) {
+                if (line[0] == '#' || line[0] == '\n')
+                    continue;
+                if (sscanf(line, "%255s %127s", nm, hx) == 2) {
+                    got = true;
+                    break;
+                }
+            }
+            fclose(f);
+            if (!got || strlen(hx) != 64 || strchr(nm, '/'))
+                continue;
+            *have_record = true;
+            for (char *q = hx; *q; q++)
+                if (*q >= 'A' && *q <= 'F')
+                    *q = (char)(*q + 32);
+            char cand[600];
+            snprintf(cand, sizeof cand, "%.500s/%.80s", dirs[i], nm);
+            if (access(cand, R_OK) != 0)
+                continue;
+            snprintf(file, fl, "%s", cand);
+            snprintf(sha, 65, "%s", hx);
+            return 0;
+        }
+    }
+    return -1;
+}
+
 void fpga_lab_ensure(const fpga_loader_t *ld, const char *kind, const char *path, const char *const *dirs,
                      fpga_load_result_t *r)
 {
@@ -662,7 +706,10 @@ void fpga_lab_ensure(const fpga_loader_t *ld, const char *kind, const char *path
         load_fail(r, FPGA_LOAD_ERROR, "no se pudo detectar la imagen cargada");
         return;
     }
-    if (is_lab == want_lab) {
+    /* Con la lab ya cargada y un cargador que sabe leer la versión de FPGA no se omite todavía: puede ser otra
+     * versión que la validada y entonces hay que recargar (se decide tras localizar el fichero). */
+    const bool check_ver = want_lab && is_lab && ld->fpga_version;
+    if (is_lab == want_lab && !check_ver) {
         load_fail(r, FPGA_LOAD_SKIPPED, want_lab ? "la imagen lab ya está cargada" : "la imagen de serie ya está cargada");
         return;
     }
@@ -685,14 +732,25 @@ void fpga_lab_ensure(const fpga_loader_t *ld, const char *kind, const char *path
     }
 
     /* Localizar el fichero: ruta explícita (fichero o carpeta) o búsqueda en las carpetas candidatas */
-    char file[512] = "", ver[32] = "";
+    char file[512] = "", ver[32] = "", vsha[65] = "";
     bool explicit_path = path && path[0];
+    bool use_validated = false;
     if (explicit_path && !path_is_dir(path)) {
         if (access(path, R_OK) != 0) {
             load_fail(r, FPGA_LOAD_ERROR, "no se encuentra la imagen %s", path);
             return;
         }
         snprintf(file, sizeof file, "%s", path);
+    } else if (want_lab && !explicit_path) {
+        /* Por defecto solo la imagen validada, nunca «la de versión más alta» */
+        bool rec = false;
+        if (read_validated(dirs, file, sizeof file, vsha, &rec) < 0) {
+            load_fail(r, FPGA_LOAD_SKIPPED,
+                      rec ? "la imagen lab validada no está en firmware/out; no se carga ninguna (--fpga-lab=ruta para otra)"
+                          : "falta firmware/lab_validada.txt (imagen lab validada); no se carga ninguna (--fpga-lab=ruta para otra)");
+            return;
+        }
+        use_validated = true;
     } else {
         const char *one[2] = {explicit_path ? path : NULL, NULL};
         const char *const *list = explicit_path ? one : dirs;
@@ -724,6 +782,18 @@ void fpga_lab_ensure(const fpga_loader_t *ld, const char *kind, const char *path
         load_fail(r, FPGA_LOAD_ERROR, "%s", verr);
         return;
     }
+    if (use_validated && strcmp(vsha, r->sha256) != 0) {
+        load_fail(r, FPGA_LOAD_ERROR, "la suma de %s no coincide con firmware/lab_validada.txt (%.12s… frente a %.12s…)",
+                  file, r->sha256, vsha);
+        return;
+    }
+    if (check_ver) {
+        char cur[32] = "";
+        if (ld->fpga_version(ld->ctx, cur, sizeof cur) == 0 && strcmp(cur, r->version) == 0) {
+            load_fail(r, FPGA_LOAD_SKIPPED, "la imagen lab %s ya está cargada", cur);
+            return;
+        }
+    }
     char lerr[200] = "";
     int lrc = ld->load(ld->ctx, file, lerr, sizeof lerr);
     /* Siempre se cierra y reabre, también si la carga falló: el estado de la placa es incierto */
@@ -737,6 +807,38 @@ void fpga_lab_ensure(const fpga_loader_t *ld, const char *kind, const char *path
     if (rrc < 0) {
         load_fail(r, FPGA_LOAD_ERROR, "imagen cargada pero no se pudo reabrir la placa: %s", rerr);
         return;
+    }
+    if (want_lab && ld->probe_rx) {
+        /* Primer arranque del flujo tras la carga: hasta 2 intentos, reabriendo entre ellos (un I/O failure deja la
+         * sesión de libbladeRF inservible). Si no arranca, se vuelve a la imagen de serie en RAM. */
+        char perr[200] = "";
+        int ok = -1;
+        for (int a = 0; a < 2 && ok < 0; a++) {
+            if (a > 0 && ld->reopen(ld->ctx, rerr, sizeof rerr) < 0)
+                break;
+            ok = ld->probe_rx(ld->ctx, perr, sizeof perr);
+        }
+        if (ok < 0) {
+            char sf[512] = "", sv[32] = "", ssum[65] = "", serr[300] = "";
+            bool back = false;
+            for (int i = 0; dirs && dirs[i] && !back; i++)
+                back = fpga_image_find(dirs[i], model, "stock", sf, sizeof sf, sv, sizeof sv) == 0;
+            if (back && fpga_image_verify(sf, ssum, serr, sizeof serr) == 0) {
+                char e2[200] = "";
+                int l2 = ld->load(ld->ctx, sf, e2, sizeof e2);
+                int r2 = ld->reopen(ld->ctx, e2, sizeof e2);
+                back = l2 == 0 && r2 == 0;
+            } else
+                back = false;
+            snprintf(r->path, sizeof r->path, "%s", back ? sf : file);
+            if (back) {
+                snprintf(r->version, sizeof r->version, "%s", sv);
+                snprintf(r->sha256, sizeof r->sha256, "%s", ssum);
+            }
+            load_fail(r, FPGA_LOAD_ERROR, "la imagen lab no arrancó el flujo RX (%s); %s", perr,
+                      back ? "vuelvo a la imagen de serie (en RAM)" : "no se pudo volver a la de serie");
+            return;
+        }
     }
     r->state = FPGA_LOAD_OK;
     snprintf(r->msg, sizeof r->msg, "imagen %s %s cargada en RAM (sha256 %.16s…); la flash no se ha tocado", kind,

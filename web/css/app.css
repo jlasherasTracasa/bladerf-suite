@@ -350,3 +350,13 @@ input[type=checkbox]:focus-visible, input[type=range]:focus-visible { outline-of
   .tabs button[aria-selected="true"], .seg button[aria-checked="true"], .btn[aria-pressed="true"], .flag.on { forced-color-adjust: none; background: Highlight; color: HighlightText; }
   :focus-visible { outline: 3px solid Highlight; box-shadow: none; }
 }
+
+/* Marcadores de frecuencia (bookmarks.js) e histórico de eventos (history.js) */
+.bm-list { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; max-height: 320px; overflow: auto; }
+.bm-group { font-size: 0.6875rem; text-transform: uppercase; letter-spacing: .06em; margin-top: 6px; }
+.bm-item { display: flex; gap: 4px; align-items: center; }
+.bm-item .bm-go { flex: 1; justify-content: flex-start; text-align: left; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bm-item .bm-del { flex: 0 0 auto; width: 28px; padding: 0; }
+.hist { margin: 8px 0; }
+.hist > summary { cursor: pointer; font-size: 0.8125rem; }
+#ev-h-list { max-height: 260px; overflow: auto; }

@@ -1,0 +1,4 @@
+# Imagen lab validada en placa: la unica que el servidor (y make run/fpga) carga por defecto en la RAM de la FPGA.
+# Formato: <nombre.rbf> <sha256> (debe coincidir con el .sha256 de firmware/out). Solo la edita el orquestador;
+# build_lab.sh no la toca.
+hosted-xA9-lab-0.16.103.rbf 452872280275b66cf627558cbfa55851b42b96a65a0f7b9d45c841ab72776c04

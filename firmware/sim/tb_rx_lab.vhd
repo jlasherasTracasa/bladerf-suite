@@ -24,7 +24,14 @@ entity tb_rx_lab is
         EXTRA   : natural := 4096;     -- muestras a cero tras el fichero (vaciado)
         MUX     : natural := 3;        -- valor de rx_mux_sel
         RDGAP   : natural := 0;        -- 0: lectura continua; >0: como el GPIF: transacciones de 2048 palabras con RDGAP ciclos (100 MHz) de pausa
-        STOCK   : natural := 0         -- 1: instancia rx.vhd de serie en lugar de rx_lab (solo MUX /= 3)
+        STOCK   : natural := 0;        -- 1: instancia rx.vhd de serie en lugar de rx_lab (solo MUX /= 3)
+        -- F12 (lab 1.4)
+        WIN     : natural := 0;        -- ventana: 0 BH, 1 Hann, 2 rect.
+        MODE    : natural := 0;        -- postproceso: 0 bloque, 1 EMA, 2 máx., 3 mín.
+        EK      : natural := 0;        -- factor 2^-EK de la EMA
+        RST_AT  : natural := 0;        -- muestra en la que se escribe SPEC_RESTART (0 = nunca)
+        K2      : natural := 0;        -- K nuevo (cambio en caliente) tras KSW muestras (0 = nunca)
+        KSW     : natural := 0         -- índice de muestra del cambio de K
     );
 end entity;
 
@@ -58,6 +65,9 @@ architecture sim of tb_rx_lab is
     signal c_sat, c_satwin, c_sdrop : unsigned(31 downto 0);
     signal c_time : unsigned(63 downto 0);
     signal done : boolean := false;
+    signal sig_k : unsigned(15 downto 0) := to_unsigned(K, 16);
+    signal sig_restart : unsigned(7 downto 0) := (others => '0');
+    constant avg_v : unsigned(5 downto 0) := to_unsigned(MODE, 2) & "0" & to_unsigned(EK, 3);
     signal s_rreq_g : std_logic := '0';
     function pad_bit(p : natural) return std_logic is begin if p = 1 then return '1'; else return '0'; end if; end function;
     constant pad_s : std_logic := pad_bit(PAD);
@@ -113,7 +123,8 @@ begin
                 loopback_fifo_wclock => rx_clock, loopback_fifo_wdata => lb_wdata, loopback_fifo_wreq => '0',
                 loopback_fifo_wfull => lb_wfull, loopback_fifo_wused => lb_wused,
                 adc_controls => adc_controls, adc_streams => adc_streams,
-                spec_cfg_log2n => to_unsigned(LOG2N, 4), spec_cfg_k => to_unsigned(K, 16),
+                spec_cfg_log2n => to_unsigned(LOG2N, 4), spec_cfg_k => sig_k,
+                spec_cfg_win => to_unsigned(WIN, 2), spec_cfg_avg => avg_v, spec_cfg_restart => sig_restart,
                 spec_cfg_pad => pad_s, spec_cfg_clear => (others => '0'),
                 c_samples => c_samples, c_fifo_ovf => c_ovf, c_fft_frames => c_fft,
                 c_spec_frames => c_spec, c_spec_late => c_late, c_spec_words => c_words,
@@ -179,6 +190,15 @@ begin
         rx_enable <= '1';
         for i in 0 to 19 loop wait until rising_edge(rx_clock); end loop;
         while n < NSAMP + EXTRA loop
+            if K2 > 0 and n = KSW then
+                -- cambio de K en caliente: se deja vaciar la lectura (sin ce no avanza la FFT, pero sí la salida)
+                for i in 0 to 3999 loop wait until rising_edge(rx_clock); end loop;
+                sig_k <= to_unsigned(K2, 16);
+                for i in 0 to 499 loop wait until rising_edge(rx_clock); end loop;
+            end if;
+            if RST_AT > 0 and n = RST_AT then
+                sig_restart <= sig_restart + 1;
+            end if;
             if n < NSAMP then
                 readline(f, l);
                 read(l, a);

@@ -27,7 +27,13 @@ architecture sim of tb_lab_regs is
     signal cfg_clear : unsigned(7 downto 0);
     signal cfg_gain8 : unsigned(1 downto 0);
     signal rx_gain8 : unsigned(1 downto 0);
-    signal rx_cfg : std_logic_vector(30 downto 0);
+    signal cfg_win : unsigned(1 downto 0);
+    signal cfg_avg : unsigned(5 downto 0);
+    signal cfg_restart : unsigned(7 downto 0);
+    signal rx_win : unsigned(1 downto 0);
+    signal rx_avg : unsigned(5 downto 0);
+    signal rx_restart : unsigned(7 downto 0);
+    signal rx_cfg : std_logic_vector(46 downto 0);
     signal rx_log2n : unsigned(3 downto 0);
     signal rx_k : unsigned(15 downto 0);
     signal rx_pad : std_logic;
@@ -74,7 +80,7 @@ begin
             clk => clk, rst => rst,
             wb_cyc => wb_cyc, wb_adr => wb_adr, wb_dat_w => wb_dat_o, wb_we => wb_we,
             wb_dat_r => wb_dat_i, wb_ack => wb_ack,
-            cfg_log2n => cfg_log2n, cfg_k => cfg_k, cfg_pad => cfg_pad, cfg_clear => cfg_clear, cfg_gain8 => cfg_gain8,
+            cfg_log2n => cfg_log2n, cfg_k => cfg_k, cfg_pad => cfg_pad, cfg_clear => cfg_clear, cfg_gain8 => cfg_gain8, cfg_win => cfg_win, cfg_avg => cfg_avg, cfg_restart => cfg_restart,
             c_samples => unsigned(cnt_sys(31 downto 0)), c_ovf => unsigned(cnt_sys(63 downto 32)),
             c_fft => unsigned(cnt_sys(95 downto 64)), c_spec => unsigned(cnt_sys(127 downto 96)),
             c_late => unsigned(cnt_sys(159 downto 128)), c_words => unsigned(cnt_sys(191 downto 160)),
@@ -86,14 +92,17 @@ begin
 
     -- Cruce sys -> rx (configuración)
     u_cfg : entity work.lab_cdc_bus
-        generic map (W => 31)
-        port map (src_clk => clk, src_rst => rst, src_data => std_logic_vector(cfg_gain8) & std_logic_vector(cfg_clear) & cfg_pad & std_logic_vector(cfg_k) & std_logic_vector(cfg_log2n),
+        generic map (W => 47)
+        port map (src_clk => clk, src_rst => rst, src_data => std_logic_vector(cfg_restart) & std_logic_vector(cfg_avg) & std_logic_vector(cfg_win) & std_logic_vector(cfg_gain8) & std_logic_vector(cfg_clear) & cfg_pad & std_logic_vector(cfg_k) & std_logic_vector(cfg_log2n),
                   dst_clk => rxclk, dst_rst => rst, dst_data => rx_cfg);
     rx_log2n <= unsigned(rx_cfg(3 downto 0));
     rx_k     <= unsigned(rx_cfg(19 downto 4));
     rx_pad   <= rx_cfg(20);
     rx_clear <= unsigned(rx_cfg(28 downto 21));
     rx_gain8 <= unsigned(rx_cfg(30 downto 29));
+    rx_win   <= unsigned(rx_cfg(32 downto 31));
+    rx_avg   <= unsigned(rx_cfg(38 downto 33));
+    rx_restart <= unsigned(rx_cfg(46 downto 39));
 
     -- Cruce rx -> sys (contadores): el contador de prueba corre en rxclk
     cnt_rx <= '1' & x"00000000" & x"00000000" & x"00000000" & x"00000000" & x"00000000" & std_logic_vector(rx_counter);
@@ -156,8 +165,8 @@ begin
     begin
         wait for 300 ns;
         avread(0, r);  expect("ID", r, x"4C414231");
-        avread(1, r);  expect("VERSION (lab 1.3)", r, x"00010003");
-        avread(2, r);  expect("FEATURES", r, x"00000DA1");
+        avread(1, r);  expect("VERSION (lab 1.4)", r, x"00010004");
+        avread(2, r);  expect("FEATURES (Nmin 256)", r, x"00000D81");
         avwrite(3, x"A5C3F00D");
         avread(3, r);  expect("SCRATCH", r, x"A5C3F00D");
         avread(4, r);  expect("SCRATCH_N", r, x"5A3C0FF2");
@@ -187,9 +196,9 @@ begin
         avread(14, r); expect("STATUS", r, x"00000001");
 
         -- ---- F10: capacidades y telemetría (versión 1.2) ----
-        avread(2, r);  expect("FEATURES (sin cambios)", r, x"00000DA1");
-        avread(16, r); expect("CAPS (bit 8 = F11)", r, x"0000010F");
-        avread(17, r); expect("SYNTH (ADC 12, log2Nmax 13, log2Nmin 10, 16 b)", r, x"100A0D0C");
+        avread(2, r);  expect("FEATURES", r, x"00000D81");
+        avread(16, r); expect("CAPS (bit 8 = F11, bit 9 = F12)", r, x"0000030F");
+        avread(17, r); expect("SYNTH (ADC 12, log2Nmax 13, log2Nmin 8, 16 b)", r, x"10080D0C");
         avread(18, r); expect("CNT_ADC_SAT", r, x"00001234");
         avread(19, r); expect("SAT_WIN", r, x"00005A5A");
         avread(20, r); expect("CNT_SPEC_DROP", r, x"0000BEEF");
@@ -203,7 +212,23 @@ begin
         rst_pulse <= '1'; wait for 300 ns; rst_pulse <= '0'; wait for 300 ns;
         avread(23, r); expect("GAIN8 tras reset", r, x"00000002");
         avread(24, r); expect("CNT_SAT8", r, x"00005EC8");
-        avread(25, r); expect("no mapeado 25", r, x"BAD0BAD0");
+        -- F12 (1.4): ventana, promedio/retención y reinicio; valores por defecto = 1.3
+        avread(25, r); expect("SPEC_WIN defecto", r, x"00000000");
+        avread(26, r); expect("SPEC_AVG defecto", r, x"00000000");
+        avread(27, r); expect("SPEC_RESTART defecto", r, x"00000000");
+        avread(28, r); expect("no mapeado 28", r, x"BAD0BAD0");
+        avwrite(25, x"FFFFFFFE");
+        avread(25, r); expect("SPEC_WIN (2 bit)", r, x"00000002");
+        avwrite(26, x"FFFFFFFF");
+        avread(26, r); expect("SPEC_AVG (bits 5,4,2:0; bit 3 a 0)", r, x"00000037");
+        avwrite(27, x"12345678");
+        avwrite(27, x"00000000");
+        avread(27, r); expect("SPEC_RESTART cuenta escrituras", r, x"00000002");
+        wait for 2 us;
+        assert rx_win = 2 and rx_avg = 55 and rx_restart = 2 report "FALLO cruce de SPEC_WIN/AVG/RESTART a rx" severity error;
+        if not (rx_win = 2 and rx_avg = 55 and rx_restart = 2) then fails <= fails + 1; end if;
+        rst_pulse <= '1'; wait for 300 ns; rst_pulse <= '0'; wait for 300 ns;
+        avread(26, r); expect("SPEC_AVG tras reset", r, x"00000037");
 
         -- Atomicidad: leer TIME_LO y, más tarde, TIME_HI. El contador cruza 0xFFFFFFFF -> 0x1_00000000
         -- (a 125 MHz: 256 cuentas = 2 us). Esperar a que LO esté a punto de desbordar,
