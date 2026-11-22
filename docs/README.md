@@ -3,6 +3,9 @@
 Índice de `docs/`, ordenado por temas. Las rutas son relativas a esta carpeta.
 Para el curso completo en presentación, ver [el curso en PDF](presentacion/BladeRF_Lab.pdf).
 
+**Para continuar el desarrollo** (otro agente o persona): [PLAN_CONTINUACION.md](PLAN_CONTINUACION.md),
+traspaso autocontenido con reglas, estado, verificación y tareas en orden.
+
 ## Uso
 
 Para quien quiere arrancar el servidor, recibir señales y probar los decodificadores.
