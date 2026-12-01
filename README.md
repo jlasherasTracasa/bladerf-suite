@@ -235,14 +235,14 @@ make check      # compilación estricta (-Werror) + pruebas
 ### Ejecutar
 
 ```sh
-./build/bladerf-lab                     # abre el primer bladeRF y sirve http://127.0.0.1:8090
+./build/bladerf-lab                     # abre el primer bladeRF; el puerto es aleatorio y la URL se imprime al arrancar
 ./build/bladerf-lab --host 0.0.0.0      # accesible desde la red local
 ./build/bladerf-lab --profile adsb      # arranca con un perfil (adsb, fm, maritimo, lora…)
 ./build/bladerf-lab --replay grabacion.sigmf-meta   # sin hardware, desde un fichero
 ./build/bladerf-lab --profile maritimo --print      # eventos decodificados en JSON por la consola
 ```
 
-Abre <http://127.0.0.1:8090> en el navegador. Si `bladerf-lab` no puede abrir el equipo, comprueba que no lo esté usando otro programa (por ejemplo el servicio OpenWebRX: `sudo systemctl stop openwebrx`).
+Abre en el navegador la URL que imprime el servidor al arrancar (el puerto es aleatorio; con `--port 8090` queda fijo). Si `bladerf-lab` no puede abrir el equipo, comprueba que no lo esté usando otro programa (por ejemplo el servicio OpenWebRX: `sudo systemctl stop openwebrx`).
 
 Opciones útiles: `--port`, `--serial`, `--rate`, `--freq`, `--no-gpu`, `--web`, `--recdir`, `--config`, `--decode <id>[@Hz]` (repetible), `--log-events <dir>`, `--duration <s>`, `--tv-ts <fichero.ts>` y `-v`.
 

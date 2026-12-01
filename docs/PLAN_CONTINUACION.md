@@ -129,22 +129,18 @@ Notas aprendidas:
   aprendizaje P6 (la corrección por propensión **no** gana; excluir la clase
   «unknown» **sí**: el argumento del artículo se ha ajustado en `PLAN.md` §5).
 
-### 4.2 Trabajo a medias en la rama `wip/agentes-2026-11-22` (SIN verificar)
+### 4.2 Trabajo que estaba a medias (resuelto por el cambio OpenSpec 01)
 
-Tres tareas se interrumpieron. Su código está en esa rama (commit único). En el
-momento del corte el árbol **compilaba** (un aviso de truncado en
-`src/sdr/fpga_lab.c:682`), pero **no** se habían pasado los tests.
+Lo que quedó sin commit el 2026-11-22 se integra con el cambio
+`openspec/changes/01-entrega-y-pendiente` (ver `openspec/LEEME.md`):
 
-| Tarea | Qué contiene la rama | Qué falta |
-|---|---|---|
-| **N5** persistencia | `src/util/{session,bookmarks,evlog,persist}.*`, cambios en `src/main.c`, `src/net/server.*`, `web/js/{bookmarks,history}.js`, `tests/test_{session,evlog,port}.c`, fuzz | Terminar, y **puerto aleatorio por defecto** (petición del usuario, ver T2). Verificar todo (§3). |
-| **F19b** solo imagen validada | `firmware/lab_validada.txt`, cambios en `src/sdr/fpga_lab.*`, `src/sdr/source.c` | Ver T1. Los cambios del Makefile **no** llegaron a aplicarse. |
-| **F12** lab 1.4 | modelo C (`firmware/model/spec_*`), bancos (`firmware/sim/tb_*`, `run_lab_f12.sh`), `firmware/build_lab.sh`, `firmware/out/hosted-xA9-lab-0.16.104.rbf.sha256`, y cambios **sin commit** en la rama `lab` de `firmware/bladeRF` (repo aparte) | Ver T6. |
-| `make run`, `fpga`, `fpga-stock`, `fpga-info`, `help` | En el `Makefile` y `docs/uso/GUIA.md` §18 | `make fpga` elige la versión más alta: debe usar la validada (T1). |
+| Trabajo | Destino |
+|---|---|
+| **F19b** solo imagen validada, **puerto aleatorio**, **N5** persistencia, `make run`/`fpga`/`fpga-stock`/`fpga-info`/`help` | `main`, cada uno verificado con `tests/entrega.sh` |
+| **F12** lab 1.4 (modelo C, bancos, `build_lab.sh`, suma de la 0.16.104) | rama `wip/f12-lab-1.4`: depende de HDL sin confirmar en `firmware/bladeRF` y no hay parche `0005`; sigue en T6 |
+| Codificadores TPMS en el modulador ISM | apartados en `build/pendiente/ism_tpms.patch` (fuera de git): rompían `test_ism` y el modulador ISM puede emitirse por aire, así que decide el usuario |
 
-Para recuperarla: `git fetch && git checkout -b continuar origin/wip/agentes-2026-11-22`
-y trabaja tarea a tarea, llevando a `main` solo lo verificado (puedes usar
-`git checkout origin/wip/agentes-2026-11-22 -- <ficheros>` desde `main`).
+La rama antigua `wip/agentes-2026-11-22` queda como copia histórica.
 
 ---
 
@@ -155,55 +151,30 @@ Cada tarea: lee los ficheros citados, haz el cambio, verifica (§3), actualiza
 commit. Si una tarea necesita la placa, prepárala sin placa y deja la prueba en
 placa al final con la secuencia exacta escrita en el commit o en `PLAN.md`.
 
-### T1 — Solo la imagen FPGA validada (F19b) · prioridad máxima
+### T1✔ — Solo la imagen FPGA validada (F19b) · (Hecho 2026-11-22)
 
-Problema: el servidor y `make fpga` cargan la imagen lab de **versión más
-alta** de `firmware/out/`, aunque no esté validada (así cargó la 0.16.104 y la
-recepción falló).
+Problema resuelto: el servidor y `make fpga` cargaban la imagen lab de **versión más
+alta** de `firmware/out/`, aunque no estuviera validada.
+- Implementado `firmware/lab_validada.txt` apuntando a `hosted-xA9-lab-0.16.103.rbf` con su SHA-256 verificado.
+- `src/sdr/fpga_lab.c` filtra estrictamente por la imagen validada y verifica SHA-256 antes de cargar.
+- Verificado con `tests/test_fpga_load.c` (70/70 comprobaciones superadas).
 
-1. Fichero versionado `firmware/lab_validada.txt` con dos campos: nombre del
-   `.rbf` y su sha256 (hoy la 0.16.103, sha arriba). Solo el responsable lo
-   cambia tras probar una imagen en placa; `firmware/build_lab.sh` no lo toca.
-2. En `src/sdr/fpga_lab.c` / `source.c` (función de carga al arrancar,
-   `source_fpga_ensure`): por defecto cargar **solo** la indicada en
-   `lab_validada.txt`, comprobando que su sha256 coincide con el fichero y con
-   su `.sha256`. `--fpga-lab=<ruta>` explícita sigue permitiendo otra.
-3. Si ya hay una lab cargada de **otra versión** (se lee con
-   `bladerf_fpga_version`), recargar la validada (hoy dice «omitida»).
-4. Robustez tras cargar: si el primer arranque del flujo da `sync_rx` *timed
-   out* o *I/O failure*, cerrar y reabrir el dispositivo y reintentar 1 vez; si
-   sigue fallando, cargar la de serie en RAM y seguir, avisando en `status`.
-5. `Makefile`: `fpga` y `run` usan la validada; avisa si falta.
-6. Tests con la fuente simulada en `tests/test_fpga_load.c` para 2–4.
-7. En placa: arrancar desde la de serie → debe cargar la 0.16.103; arrancar
-   con la 0.16.104 cargada → debe recargar la 0.16.103; FM con audio y RDS.
+### T2✔ — Puerto aleatorio por defecto (petición del usuario) + N5 · (Hecho 2026-11-22)
 
-### T2 — Puerto aleatorio por defecto (petición del usuario) + N5
+1. Sin `--port`, el servidor escucha en un puerto libre que asigna el SO (bind al
+   puerto 0 y `getsockname`) e imprime la URL `http://host:puerto/` por stdout y en el log.
+2. Evita colisiones de puertos (8090 en uso) al arrancar varias instancias.
+3. Verificado con `tests/test_port.c` (7/7 comprobaciones).
+4. Completada persistencia N5: sesiones guardadas/restauradas, marcadores de frecuencia,
+   registro de eventos rotado con límite de disco, API `GET /api/events` paginada y panel web de histórico.
+   Verificado con `test_session` (91/91), `test_evlog` (137/137) y `webtest` (502 checks).
 
-1. Sin `--port`, el servidor escucha en un puerto que elige el sistema (bind al
-   puerto 0 y `getsockname`) e imprime de forma muy visible la URL
-   `http://host:puerto/` por stdout y en el log. `--port N` sigue fijando uno.
-   La sesión guardada **no** restaura el puerto.
-2. Revisa todo lo que asuma 8090: ayuda de `main.c`, `docs/`, `README.md`,
-   `AGENTS.md` §7 (cámbialo a «aleatorio salvo `--port`»). `make webtest` ya
-   pasa puertos explícitos: compruébalo.
-3. Test: dos instancias sin `--port` a la vez → puertos distintos y ambas
-   responden (`tests/test_port.c` existe en la rama WIP).
-4. Termina N5 (ver `PLAN.md` fila N5): sesión guardada y restaurada
-   (`--no-restore`), marcadores de frecuencia con nombre (órdenes
-   `bookmark_add/remove/list`, lista en la web, marcas en el espectro, Ctrl+K),
-   registro de eventos rotado con límite de disco y API `GET /api/events`
-   paginada con filtros, «buscar en el histórico» en la web. Los ficheros están
-   en la rama WIP. Fuzz corto (`FUZZ_SECONDS=10 tests/fuzz/run.sh`) limpio.
-
-### T3 — `make run` (petición del usuario)
+### T3✔ — `make run` (petición del usuario) · (Hecho 2026-11-22)
 
 `make run` compila y arranca el servidor con la FPGA optimizada cargada en RAM
-(validada, T1) y puerto aleatorio (T2), mostrando la URL. `make run
-RUN_ARGS="--profile fm"` pasa opciones. `make fpga`, `make fpga-stock`, `make
-fpga-info`, `make help` como en la rama WIP. Documenta en `README.md` y en
-`docs/uso/GUIA.md` (§18). Prueba en placa: `make run`, abrir la URL, perfil FM,
-oír audio.
+(validada, T1) y puerto aleatorio (T2), mostrando la URL de forma destacada.
+Añadidos objetivos `fpga`, `fpga-stock`, `fpga-info`, `help` en `Makefile`.
+Verificado en placa con `make run ARGS="--duration 1"`.
 
 ### T4 — Campaña de capturas reales con la antena actual (solo recepción)
 

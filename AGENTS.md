@@ -482,7 +482,7 @@ Prueba de extremo a extremo (orquestador):
 y luego `bladerf-lab --replay /tmp/x.sigmf-meta --decode ais@161975000 --print`.
 
 Opciones de línea de órdenes de `main.c` (A1): `--host`, `--port` (por defecto
-8090), `--serial`, `--replay <fichero>`, `--rate`, `--freq`, `--no-gpu`, `--web`,
+aleatorio: el servidor imprime la URL), `--serial`, `--replay <fichero>`, `--rate`, `--freq`, `--no-gpu`, `--web`,
 `--recdir`, `--config`, `--profile <id>`, `--decode <id>[@Hz]` (repetible),
 `--print` (eventos JSONL por stdout), `--log-events <dir>`, `--duration <s>`,
 `--gen <id>` + `--gen-params/--gen-freq/--gen-center/--gen-rate/--out`,

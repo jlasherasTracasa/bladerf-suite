@@ -28,6 +28,7 @@ Una guía paso a paso de BladeRF Lab: desde el primer arranque hasta la TDT, con
 15. [Usar el servidor desde otra máquina](#15-usar-el-servidor-desde-otra-máquina)
 16. [Solución de problemas](#16-solución-de-problemas)
 17. [Consejos de antena](#17-consejos-de-antena)
+18. [Compilar, arrancar y cargar la FPGA](#18-compilar-arrancar-y-cargar-la-fpga)
 
 ---
 
@@ -42,7 +43,7 @@ make CUDA=0                             # sin GPU
 
 1. **Libera el equipo.** El bladeRF solo lo puede tener abierto un programa; si otro servicio (p. ej. OpenWebRX) lo usa, el servidor no podrá abrirlo ([§16](#16-solución-de-problemas)).
 2. **Arranca el servidor.** Lee el registro: debe decir la placa, la versión de la FPGA y la dirección web.
-3. **Abre** <http://127.0.0.1:8090>. El servidor solo escucha en `127.0.0.1`; para otra máquina, [§15](#15-usar-el-servidor-desde-otra-máquina).
+3. **Abre la URL que imprime el servidor** al arrancar (un recuadro con `http://127.0.0.1:<puerto>/`). El puerto es **aleatorio en cada arranque** (lo elige el sistema); para uno fijo usa `--port N` o la clave `"port"` de `config.json`. El servidor solo escucha en `127.0.0.1`; para otra máquina, [§15](#15-usar-el-servidor-desde-otra-máquina).
 4. **Mira la barra superior:** conexión, fuente (bladeRF o fichero), tasa, carga del hilo DSP, temperatura, clientes y overruns. El botón **?** abre los atajos de teclado.
 5. **Primera comprobación sin antena:** si no tienes nada conectado, usa [§14](#14-probar-sin-antena-con---gen).
 
@@ -203,7 +204,13 @@ La figura del [marco de decodificadores](../arquitectura/ARQUITECTURA.md) explic
 
 - **Mensajes.** El flujo de eventos de todos los decodificadores: texto RDS, mensajes POCSAG y FLEX, texto de Meshtastic, ACARS… Se puede filtrar por protocolo, buscar texto y pausar. Al conectar se reenvían los últimos 100 (marcados `replay`). Recuerda el [aviso legal](../../README.md#aviso-legal) sobre comunicaciones no públicas.
 - **Tablas.** Cualquier `dec_state` que contenga un array de objetos se muestra como tabla sin código específico: aviones con ICAO, indicativo y altura; barcos con MMSI; celdas con PCI; redes con SSID y BSSID. Las filas caducan solas.
-- **Eventos por consola.** Con `--print` los eventos salen como JSON por la salida estándar y con `--log-events <dir>` se guardan en un directorio.
+- **Eventos por consola.** Con `--print` los eventos salen como JSON por la salida estándar.
+- **Histórico.** Todos los eventos se guardan siempre en un fichero por día (`events_AAAAMMDD.jsonl`, en `events/` junto a la configuración; `--events-dir <dir>` o `--log-events <dir>` eligen otro sitio). El límite de disco es de 512 MB (`--events-max-mb N`, 0 = sin límite): al superarlo se borran los días más antiguos. En Decodificadores → Eventos, «Buscar en el histórico» consulta ese registro por rango de fechas, con el protocolo y el texto de los filtros de la lista; «Más» pide la página siguiente. También está disponible como `GET /api/events` (ver [WEBSOCKET.md](../arquitectura/WEBSOCKET.md#histórico-de-eventos-get-apievents)).
+
+### Marcadores y sesión
+
+- **Marcadores.** En Receptor → Marcadores, «Guardar frecuencia actual» guarda un marcador con nombre, grupo y notas (más el modo y la anchura del canal). «Ir» lo sintoniza; la `×` lo quita. Los marcadores se dibujan como banderines azules sobre el espectro (un clic en el banderín sintoniza) y están en la paleta `Ctrl+K` como «Ir al marcador: …». Se guardan en `bookmarks.json`.
+- **Sesión.** El servidor guarda (2 s después de cada cambio, con escritura atómica) en `session.json` el perfil, el canal, el centro, la tasa, la ganancia, la fuente de espectro y los decodificadores añadidos a mano, y los restaura al arrancar. `--no-restore` arranca limpio (sin dejar de guardar), `--state <fichero>` cambia la ruta (`none` = no guardar sesión). Las opciones explícitas mandan sobre la sesión: `--profile` ignora el perfil y los decodificadores guardados, `--decode` los decodificadores y `--freq`/`--rate` el centro y la tasa. Una sesión corrupta se aparta como `session.json.corrupt` y se arranca con los valores por defecto. El canal guardado se aplica al primer navegador que conecta.
 
 ## 10. Grabar y reproducir con `--replay`
 
@@ -300,10 +307,10 @@ Cada protocolo trae su modulador, así que puedes **generar** una señal y decod
 ## 15. Usar el servidor desde otra máquina
 
 ```sh
-./build/bladerf-lab --host 0.0.0.0 --port 8090     # escucha en toda la red local
+./build/bladerf-lab --host 0.0.0.0 --port 8090     # puerto fijo 8090 (sin --port sería aleatorio); escucha en toda la red local
 ```
 
-1. Abre `http://<ip-del-servidor>:8090` desde el otro equipo. Por seguridad el servidor escucha por omisión solo en `127.0.0.1`; no lo expongas a Internet (no hay autenticación).
+1. Abre `http://<ip-del-servidor>:8090` (el puerto que elegiste con `--port`, o el que imprimió el servidor) desde el otro equipo. Por seguridad el servidor escucha por omisión solo en `127.0.0.1`; no lo expongas a Internet (no hay autenticación).
 2. Cada navegador tiene su propio canal de audio y sus propias órdenes de canal; la configuración de hardware (centro, tasa, ganancia, perfil) es **compartida**: lo que cambia uno lo ve el resto.
 3. **Limitación: WebCodecs.** El reproductor de TV usa WebCodecs, que los navegadores solo ofrecen en un *contexto seguro*: `localhost` o HTTPS. Desde otra máquina por `http://ip:8090` la web lo detecta y avisa. Soluciones sin tocar el servidor: abrir un túnel SSH (`ssh -L 8090:127.0.0.1:8090 usuario@servidor`) y usar `http://localhost:8090` en tu equipo; o poner un proxy inverso con HTTPS delante. El resto de pestañas (espectro, audio, decodificadores, mapa) funcionan por HTTP normal.
 4. La cabecera `Origin` de la conexión WebSocket debe coincidir con `Host`; un proxy debe conservar ambos.
@@ -348,3 +355,20 @@ Medidas en [RENDIMIENTO.md](../arquitectura/RENDIMIENTO.md):
 - **VHF y FM.** Cualquier antena de banda ancha o una discone dan RDS, AIS (marítimo) y APRS en zonas con actividad; AIS y ACARS agradecen visibilidad.
 - **Ganancia.** Empieza en automática; si la cascada se llena de señales falsas, baja la ganancia (saturación del ADC). Los límites de ganancia del AD9361 dependen de la banda.
 - **Seguridad.** No conectes el puerto TX a una antena sin querer emitir, y no actives el bias-tee con antenas que no lo esperen.
+
+## 18. Compilar, arrancar y cargar la FPGA
+
+```sh
+make                              # compila build/bladerf-lab
+make run                          # compila y arranca el servidor (puerto aleatorio; la URL sale en el registro)
+make run RUN_ARGS="--profile fm"  # con opciones del servidor
+make fpga                         # carga en RAM la imagen lab validada (firmware/lab_validada.txt)
+make fpga-stock                   # vuelve a cargar en RAM la imagen de serie 0.16.0
+make fpga-info                    # versión de la FPGA y datos USB de la placa
+make help                         # lista de objetivos
+```
+
+La carga es **solo en la RAM de la FPGA**: la flash no se toca y, al desconectar la placa, vuelve la imagen de serie.
+`make fpga` comprueba la SHA-256 de la imagen con su `.sha256` antes de cargarla y se niega si no coincide. Si
+`openwebrx` tiene la placa abierta, la carga fallará: para ese servicio tú mismo. Si no hay ninguna imagen lab compilada,
+`make run` avisa y arranca igualmente con la de serie; la lab se genera con `firmware/build_lab.sh` (~20 min con Quartus).
