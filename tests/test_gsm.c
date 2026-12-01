@@ -408,5 +408,14 @@ int main(void)
         evs_free(&evs);
         free(x);
     }
+    /* Modulador sin parámetros (mensaje de ejemplo): la TSC por omisión es la BCC (5).
+     * Antes se quedaba en −1 y se leía GSM_TSC[-1] (lo detectó el fuzz con UBSan). */
+    {
+        iqbuf_t b = {0};
+        char e[200] = "";
+        CHECK(MOD_GSM.modulate(NULL, &b, e, sizeof e) == 0 && b.n > 0);
+        CHECK(MOD_GSM.modulate("", &b, e, sizeof e) == 0);
+        iqbuf_free(&b);
+    }
     return TEST_SUMMARY();
 }

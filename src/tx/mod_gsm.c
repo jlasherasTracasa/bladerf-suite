@@ -57,8 +57,10 @@ static int parse(const char *js, params_t *p, char *err, size_t errlen)
     *p = (params_t){.ncc = 3, .bcc = 5, .tsc = -1, .nca = 7, .ca = {1, 5, 9, 17, 33, 60, 124}, .nnb = 6,
                     .nb = {2, 11, 21, 40, 80, 120}, .mcc = 214, .mnc = 7, .mnc_digits = 2, .lac = 4660, .ci = 22136, .frames = 161,
                     .seed = 1, .fn = 816};
-    if (!js || !*js)
+    if (!js || !*js) {
+        p->tsc = p->bcc; /* misma regla que con parámetros: TSC por omisión = BCC */
         return 0;
+    }
     jtok_t t[400];
     int nt = json_parse(js, strlen(js), t, 400);
     if (nt < 1 || t[0].type != J_OBJ) {
@@ -207,6 +209,7 @@ static int gsm_modulate(const char *params, iqbuf_t *out, char *err, size_t errl
         o.s[i].re *= 0.8f;
         o.s[i].im *= 0.8f;
     }
+    iqbuf_free(out);
     *out = o;
     out->rate = GSM_RATE;
     return 0;
