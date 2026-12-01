@@ -84,7 +84,7 @@
 +.tour[hidden] { display: none; }
 +.tour h2 { margin: 2px 0 6px; font-size: 1rem; }
 +.tour p { margin: 0 0 8px; font-size: 0.8125rem; }
-+.tour-target { outline: 3px solid var(--primary); outline-offset: 3px; border-radius: 8px; }
++[data-tour-on] { outline: 3px solid var(--primary); outline-offset: 3px; border-radius: 8px; }
 +.icon-btn.hint { position: relative; }
 +.icon-btn.hint::after { content: ""; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 --- a/web/js/main.js

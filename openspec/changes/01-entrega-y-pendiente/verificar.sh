@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # verificar.sh — Comprueba el resultado de cada grupo de tareas del cambio 01.
-# Uso: openspec/changes/01-entrega-y-pendiente/verificar.sh <inicio|tpms|c1|c2|c3|c4|f12|push|todo>
+# Uso: openspec/changes/01-entrega-y-pendiente/verificar.sh <inicio|tpms|c1|c2|c2b|c3|c4|f12|push|todo>
 # Solo lee: no cambia nada del repositorio. Última línea: "VERIFICAR <grupo>: PASA" o "... FALLA".
 set -u
 cd "$(git rev-parse --show-toplevel)" || exit 2
@@ -28,8 +28,8 @@ confirmados() {
 # El commit más reciente que toca $1 es posterior a BASE y su mensaje contiene $2.
 commit_de() {
     local m
-    m=$(git log -1 --format=%s "$BASE..HEAD" -- "$1")
-    case "$m" in *"$2"*) si "commit de $1: $m" ;; *) no "no hay commit nuevo de $1 con «$2» (encontrado: «$m»)" ;; esac
+    m=$(git log --format=%s "$BASE..HEAD" -- "$1" | grep -F -- "$2" | head -1)
+    if [ -n "$m" ]; then si "commit de $1: $m"; else no "no hay commit nuevo de $1 cuyo mensaje contenga «$2»"; fi
 }
 
 g_inicio() {
@@ -47,11 +47,17 @@ g_tpms() {
     for f in $ISM; do ok "$f como en el último commit" "git diff --quiet HEAD -- $f"; done
 }
 g_c1() {
-    confirmados tests/entrega.sh openspec/LEEME.md openspec/config.yaml .gitignore
+    local f
+    for f in tests/entrega.sh openspec/LEEME.md openspec/config.yaml .gitignore; do ok "$f está en el historial" "git cat-file -e HEAD:$f"; done
     commit_de tests/entrega.sh "OpenSpec"
     ok ".gitignore excluye las carpetas locales de agentes" 'git check-ignore -q .agents'
 }
 g_c2() { confirmados $C2; commit_de firmware/lab_validada.txt "FPGA"; }
+g_c2b() {
+    confirmados tests/entrega.sh
+    commit_de tests/entrega.sh "Guardián de entregas"
+    ok "el guardián enlaza las grabaciones reales" 'grep -q "grabaciones reales enlazadas" tests/entrega.sh'
+}
 g_c3() { confirmados $C3; commit_de src/util/evlog.c "Puerto aleatorio"; }
 g_c4() { confirmados $C4; commit_de Makefile "Makefile"; }
 g_f12() {
@@ -73,7 +79,7 @@ g_mensajes() {
         if [ -n "$(git log -1 --format=%b "$h")" ]; then no "$(git log -1 --format='%h %s' "$h"): el mensaje tiene más de una línea"; fi
     done
     ok "ningún commit nuevo lleva coautoría" '[ -z "$(git log --format=%B '"$BASE"'..HEAD | grep -i "co-authored-""by")" ]'
-    ok "hay al menos 4 commits nuevos" '[ "$(git rev-list --count '"$BASE"'..HEAD)" -ge 4 ]'
+    ok "hay al menos 5 commits nuevos" '[ "$(git rev-list --count '"$BASE"'..HEAD)" -ge 5 ]'
 }
 g_limpio() {
     ok "nada preparado sin confirmar" 'git diff --cached --quiet'
@@ -85,12 +91,13 @@ inicio) g_inicio ;;
 tpms) g_tpms ;;
 c1) g_c1 ;;
 c2) g_c2 ;;
+c2b) g_c2b ;;
 c3) g_c3 ;;
 c4) g_c4 ;;
 f12) g_f12 ;;
 push) g_push ;;
-todo) g_tpms; g_c1; g_c2; g_c3; g_c4; g_f12; g_push; g_mensajes; g_limpio ;;
-*) echo "uso: $0 <inicio|tpms|c1|c2|c3|c4|f12|push|todo>"; exit 2 ;;
+todo) g_tpms; g_c1; g_c2; g_c2b; g_c3; g_c4; g_f12; g_push; g_mensajes; g_limpio ;;
+*) echo "uso: $0 <inicio|tpms|c1|c2|c2b|c3|c4|f12|push|todo>"; exit 2 ;;
 esac
 if [ "$mal" -eq 0 ]; then echo "VERIFICAR $1: PASA"; exit 0; fi
 echo "VERIFICAR $1: FALLA ($mal)"

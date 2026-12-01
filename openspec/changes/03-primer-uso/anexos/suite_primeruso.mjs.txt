@@ -27,15 +27,15 @@ suites.primeruso = async (ctx) => {
   await pg.ev(`${q('#btn-help')}.click();0`); await sleep(200);
   await pg.ev(`${q('#btn-tour')}.click();0`); await sleep(300);
   check('el recorrido se abre desde la ayuda en el paso 1 de 6', await pg.ev(`!${q('#tour')}.hidden&&!${q('#help-dlg')}.open&&${q('#tour-n')}.textContent==='Paso 1 de 6'`), await pg.ev(`${q('#tour-n')}.textContent`));
-  check('el paso 1 resalta la etiqueta de la fuente y «Anterior» está desactivado', await pg.ev(`document.querySelectorAll('.tour-target').length===1&&${q('#st-dev')}.classList.contains('tour-target')&&${q('#tour-prev')}.disabled`));
+  check('el paso 1 resalta la etiqueta de la fuente y «Anterior» está desactivado', await pg.ev(`document.querySelectorAll('[data-tour-on]').length===1&&${q('#st-dev')}.hasAttribute('data-tour-on')&&${q('#tour-prev')}.disabled`));
   const titles = [await pg.ev(`${q('#tour-t')}.textContent`)];
-  for (let i = 2; i <= 6; i++) { await pg.ev(`${q('#tour-next')}.click();0`); await sleep(250); titles.push(await pg.ev(`${q('#tour-t')}.textContent`)); if (i === 4) check('el paso 4 cambia a la pestaña Protocolos y resalta su pestaña', await pg.ev(`location.hash==='#protocolos'&&${q('#tab-protocolos')}.classList.contains('tour-target')&&${q('#tab-protocolos')}.getAttribute('aria-selected')==='true'`)); }
+  for (let i = 2; i <= 6; i++) { await pg.ev(`${q('#tour-next')}.click();0`); await sleep(250); titles.push(await pg.ev(`${q('#tour-t')}.textContent`)); if (i === 4) check('el paso 4 cambia a la pestaña Protocolos y resalta su pestaña', await pg.ev(`location.hash==='#protocolos'&&${q('#tab-protocolos')}.hasAttribute('data-tour-on')&&${q('#tab-protocolos')}.getAttribute('aria-selected')==='true'`)); }
   check('seis pasos con títulos distintos', new Set(titles).size === 6 && titles.every((t) => t.length > 3), titles.join(' | '));
   check('en el último paso el botón dice «Terminar»', (await pg.ev(`${q('#tour-next')}.textContent`)) === 'Terminar' && (await pg.ev(`${q('#tour-n')}.textContent`)) === 'Paso 6 de 6');
   await pg.ev(`${q('#tour-prev')}.click();0`); await sleep(200);
   check('«Anterior» vuelve al paso 5', (await pg.ev(`${q('#tour-n')}.textContent`)) === 'Paso 5 de 6');
   await pg.ev(`${q('#tour-next')}.click();0`); await sleep(200); await pg.ev(`${q('#tour-next')}.click();0`); await sleep(300);
-  check('al terminar se oculta, no queda nada resaltado y desaparece el punto de aviso', await pg.ev(`${q('#tour')}.hidden&&document.querySelectorAll('.tour-target').length===0&&!${q('#btn-help')}.classList.contains('hint')`));
+  check('al terminar se oculta, no queda nada resaltado y desaparece el punto de aviso', await pg.ev(`${q('#tour')}.hidden&&document.querySelectorAll('[data-tour-on]').length===0&&!${q('#btn-help')}.classList.contains('hint')`));
   check('se recuerda que el recorrido ya se hizo', (await pg.ev(`localStorage.getItem('tour-done')`)) === '1');
   await pg.ev(`import('/js/tour.js').then(m=>{m.startTour();return 0})`); await sleep(300);
   await pg.key('Escape'); await sleep(250);

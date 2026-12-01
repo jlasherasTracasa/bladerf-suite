@@ -32,7 +32,7 @@ La interfaz SHALL ofrecer un glosario con al menos 12 términos, entre ellos dBF
 
 ### Requirement: Recorrido guiado
 
-La interfaz SHALL ofrecer un recorrido de exactamente 6 pasos en una tarjeta no modal `#tour` que indica «Paso N de 6», muestra un título y un texto distintos por paso y resalta con la clase `tour-target` un único control. El recorrido SHALL poder abrirse desde la ayuda, desde la paleta de órdenes y con `#tour` en la dirección, y MUST NOT abrirse solo en una visita normal.
+La interfaz SHALL ofrecer un recorrido de exactamente 6 pasos en una tarjeta no modal `#tour` que indica «Paso N de 6», muestra un título y un texto distintos por paso y resalta con el atributo `data-tour-on` un único control. El recorrido SHALL poder abrirse desde la ayuda, desde la paleta de órdenes y con `#tour` en la dirección, y MUST NOT abrirse solo en una visita normal.
 
 #### Scenario: No se abre solo
 - **WHEN** se carga la página por primera vez
@@ -40,7 +40,7 @@ La interfaz SHALL ofrecer un recorrido de exactamente 6 pasos en una tarjeta no 
 
 #### Scenario: Primer paso
 - **WHEN** se pulsa «Recorrido guiado» en la ayuda
-- **THEN** la ayuda se cierra, `#tour` es visible, `#tour-n` dice `Paso 1 de 6`, solo `#st-dev` tiene la clase `tour-target` y «Anterior» está desactivado
+- **THEN** la ayuda se cierra, `#tour` es visible, `#tour-n` dice `Paso 1 de 6`, solo `#st-dev` tiene el atributo `data-tour-on` y «Anterior» está desactivado
 
 #### Scenario: Cambia de pestaña
 - **WHEN** se avanza hasta el paso 4
@@ -48,7 +48,7 @@ La interfaz SHALL ofrecer un recorrido de exactamente 6 pasos en una tarjeta no 
 
 #### Scenario: Último paso y final
 - **WHEN** se llega al paso 6
-- **THEN** el botón de avance dice `Terminar`; y al pulsarlo `#tour` se oculta y ningún elemento conserva `tour-target`
+- **THEN** el botón de avance dice `Terminar`; y al pulsarlo `#tour` se oculta y ningún elemento conserva `data-tour-on`
 
 #### Scenario: Salir con Escape
 - **WHEN** el recorrido está abierto con el foco en la tarjeta y se pulsa Escape

@@ -133,7 +133,23 @@ exportar() {
     rm -rf "$OUT/arbol"
     mkdir -p "$OUT/arbol"
     git checkout-index -a --prefix="$OUT/arbol/" || { falla "no se pudo exportar el índice"; return 1; }
-    vale "índice exportado ($(git write-tree))"
+    # Datos de prueba que no están en git (se regeneran con tests/data/real/mkfixtures.py o los
+    # crea otra batería): se enlazan desde el árbol de trabajo para que la copia pruebe lo mismo
+    # que el repositorio. Sin ellos, las baterías web que reproducen grabaciones reales no arrancan.
+    local raiz="$PWD" f n=0
+    for f in tests/data/real/*.sigmf-data; do
+        [ -e "$f" ] || continue
+        ln -sf "$raiz/$f" "$OUT/arbol/$f"
+        n=$((n + 1))
+    done
+    if [ -d build/tv2/data ]; then
+        mkdir -p "$OUT/arbol/build/tv2"
+        ln -sfn "$raiz/build/tv2/data" "$OUT/arbol/build/tv2/data"
+    fi
+    vale "índice exportado ($(git write-tree)); $n grabaciones reales enlazadas"
+    if [ "$n" -eq 0 ]; then
+        echo "  aviso: no hay tests/data/real/*.sigmf-data; genera las grabaciones con: python3 -I tests/data/real/mkfixtures.py"
+    fi
 }
 
 cmd_verificar() {

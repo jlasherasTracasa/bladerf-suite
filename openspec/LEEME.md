@@ -167,6 +167,9 @@ Las últimas tareas de cada `tasks.md` lo detallan. En resumen:
 
 ## 10. Lo que queda fuera de estos tres cambios
 
+La visión completa (cómo superar a las demás suites en recepción, emisión y
+firmware, con metas medibles y orden) está en `openspec/HOJA_DE_RUTA.md`.
+
 No lo empieces por tu cuenta. Cuando el usuario lo pida, se propone un cambio
 nuevo con la habilidad `openspec-propose`, con el mismo nivel de detalle
 (decisiones cerradas en `design.md`, tests de aceptación en `anexos/`,

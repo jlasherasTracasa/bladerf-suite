@@ -5,7 +5,9 @@
 // de aviso, y el recorrido se lanza desde la ayuda, desde la paleta o con #tour en la URL.
 import { $, $$ } from './util.js';
 
-/** sel: control que se resalta; tab: pestaña que se muestra antes (o null). */
+/** sel: control que se resalta; tab: pestaña que se muestra antes (o null).
+ * El resalte es el atributo data-tour-on y no una clase: status.js reescribe className de las
+ * etiquetas de la barra superior en cada mensaje de estado y una clase se perdería al segundo. */
 export const STEPS = [
   { sel: '#st-dev', tab: null, title: 'De dónde viene la señal', body: 'Esta etiqueta dice si la fuente es la radio o un fichero grabado. Con un fichero (modo demostración) todo funciona igual, salvo cambiar de banda.' },
   { sel: '#spec-wrap', tab: null, title: 'Espectro y cascada', body: 'Arriba, el nivel de cada frecuencia ahora; abajo, su historia. Haz clic en un pico para sintonizarlo y usa la rueda para moverte paso a paso.' },
@@ -24,9 +26,9 @@ function show(i) {
   cur = i;
   const s = STEPS[i];
   if (s.tab) location.hash = s.tab;
-  for (const e of $$('.tour-target')) e.classList.remove('tour-target');
+  for (const e of $$('[data-tour-on]')) e.removeAttribute('data-tour-on');
   const target = $(s.sel);
-  if (target) { target.classList.add('tour-target'); target.scrollIntoView({ block: 'nearest' }); }
+  if (target) { target.setAttribute('data-tour-on', ''); target.scrollIntoView({ block: 'nearest' }); }
   $('#tour-n').textContent = `Paso ${i + 1} de ${STEPS.length}`;
   $('#tour-t').textContent = s.title;
   $('#tour-b').textContent = s.body;
@@ -44,7 +46,7 @@ export function startTour() {
 export function endTour() {
   cur = -1;
   $('#tour').hidden = true;
-  for (const e of $$('.tour-target')) e.classList.remove('tour-target');
+  for (const e of $$('[data-tour-on]')) e.removeAttribute('data-tour-on');
   markDone();
   $('#btn-help').focus();
 }

@@ -45,7 +45,7 @@ Ids obligatorios (los usan las pruebas): `dbfs`, `squelch`, `cfar`. Mínimo 12 t
 
 Por qué no es `<dialog>` modal: señala controles reales y hay que poder verlos y usarlos.
 
-Los 6 pasos (`sel` = control resaltado con la clase `tour-target`; `tab` = pestaña que se muestra antes):
+Los 6 pasos (`sel` = control resaltado con el atributo `data-tour-on`; `tab` = pestaña que se muestra antes):
 
 | Paso | `sel` | `tab` | Título |
 |---|---|---|---|
@@ -57,9 +57,9 @@ Los 6 pasos (`sel` = control resaltado con la clase `tour-target`; `tab` = pesta
 | 6 | `#btn-help` | `receptor` | Ayuda siempre a mano |
 
 Reglas:
-- Solo un elemento tiene `tour-target` a la vez.
+- Solo un elemento tiene `data-tour-on` a la vez.
 - «Anterior» está desactivado en el paso 1.
-- `endTour()` (botón «Salir», «Terminar» o tecla Escape con el foco en la tarjeta) oculta la tarjeta, quita `tour-target`, guarda `localStorage['tour-done'] = '1'`, quita la clase `hint` de `#btn-help` y le devuelve el foco.
+- `endTour()` (botón «Salir», «Terminar» o tecla Escape con el foco en la tarjeta) oculta la tarjeta, quita `data-tour-on`, guarda `localStorage['tour-done'] = '1'`, quita la clase `hint` de `#btn-help` y le devuelve el foco.
 - `startTour()` cierra la ayuda si está abierta y pone el foco en `#tour-next`.
 - `initTour()`: si `tour-done` no es `'1'`, añade la clase `hint` a `#btn-help`; si la dirección es `#tour`, cambia el hash a `receptor` y arranca el recorrido.
 - **El recorrido no se abre nunca solo** en una visita normal.
@@ -71,7 +71,7 @@ En `web/index.html`:
 - Entre el cierre de `#help-dlg` y `<dialog id="palette"`: el `<dialog id="gloss-dlg">` y el `<div id="tour">`.
 - `data-term="dbfs"` en `#sm-txt` y `data-term="squelch"` en `#fl-sql`.
 
-En `web/css/app.css`, al final: clases `.gloss`, `.tour`, `.tour[hidden]`, `.tour-target`, `[data-term]` y `.icon-btn.hint::after` (punto de 8 px con `var(--warn)`). Solo variables de color existentes; ningún color suelto salvo las sombras.
+En `web/css/app.css`, al final: clases `.gloss`, `.tour`, `.tour[hidden]`, `[data-tour-on]`, `[data-term]` y `.icon-btn.hint::after` (punto de 8 px con `var(--warn)`). Solo variables de color existentes; ningún color suelto salvo las sombras.
 
 ### 4. Enganches
 
