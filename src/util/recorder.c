@@ -5,12 +5,14 @@
 
 #include "strbuf.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 #define RING_BYTES (256u << 20) /* 256 MiB: ~0,8 s a 61 Msps, ~27 s a 2,4 Msps */
@@ -23,6 +25,7 @@ struct recorder {
     bool thread_running;
     bool active;
     bool stopping;
+    bool limit_hit; /* el escritor paró por max_bytes; lo recoge recorder_take_limit_hit */
     /* búfer circular */
     uint8_t *ring;
     size_t head, tail, fill; /* en bytes; head = escritura, tail = lectura */
@@ -103,6 +106,7 @@ static void *writer_main(void *arg)
         if (r->max_bytes && r->written >= r->max_bytes) {
             LOG_I("Grabación: alcanzado el tamaño máximo");
             r->stopping = true;
+            r->limit_hit = true;
         }
     }
     pthread_mutex_unlock(&r->lock);
@@ -142,6 +146,7 @@ int recorder_start(recorder_t *r, uint32_t rate, int64_t freq, const char *hw, u
     r->head = r->tail = r->fill = 0;
     r->written = r->dropped = 0;
     r->stopping = false;
+    r->limit_hit = false;
     write_meta(r); /* se reescribe al terminar con las estadísticas finales */
     pthread_mutex_lock(&r->lock);
     r->active = true;
@@ -201,7 +206,59 @@ void recorder_status(recorder_t *r, recorder_status_t *st)
     st->bytes = r->written;
     st->seconds = r->rate ? r->written / 4.0 / r->rate : 0;
     st->dropped = r->dropped;
+    st->max_bytes = r->max_bytes;
     pthread_mutex_unlock(&r->lock);
+}
+
+uint64_t recorder_dir_bytes(const recorder_t *r)
+{
+    uint64_t total = 0;
+    DIR *d = opendir(r->dir);
+    if (!d)
+        return 0;
+    struct dirent *de;
+    while ((de = readdir(d))) {
+        if (de->d_name[0] == '.')
+            continue;
+        char path[800];
+        snprintf(path, sizeof path, "%s/%s", r->dir, de->d_name);
+        struct stat st;
+        if (stat(path, &st) == 0 && S_ISREG(st.st_mode))
+            total += (uint64_t)st.st_size;
+    }
+    closedir(d);
+    return total;
+}
+
+/* El presupuesto es el menor de los dos márgenes: lo que falta para llenar la carpeta y lo
+ * que sobra en el disco por encima de la reserva. Se calcula al empezar a grabar y se pasa
+ * a recorder_start como max_bytes: así el hilo DSP no consulta el disco mientras graba. */
+uint64_t recorder_budget(const recorder_t *r, uint64_t max_dir_bytes, uint64_t min_free_bytes)
+{
+    uint64_t budget = UINT64_MAX;
+    if (max_dir_bytes) {
+        uint64_t used = recorder_dir_bytes(r);
+        budget = used >= max_dir_bytes ? 0 : max_dir_bytes - used;
+    }
+    if (min_free_bytes) {
+        struct statvfs vfs;
+        if (statvfs(r->dir, &vfs) == 0) {
+            uint64_t free_b = (uint64_t)vfs.f_bavail * (uint64_t)vfs.f_frsize;
+            uint64_t room = free_b > min_free_bytes ? free_b - min_free_bytes : 0;
+            if (room < budget)
+                budget = room;
+        }
+    }
+    return budget;
+}
+
+bool recorder_take_limit_hit(recorder_t *r)
+{
+    pthread_mutex_lock(&r->lock);
+    bool hit = r->limit_hit;
+    r->limit_hit = false;
+    pthread_mutex_unlock(&r->lock);
+    return hit;
 }
 
 int recorder_delete(recorder_t *r, const char *name)
