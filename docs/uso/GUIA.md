@@ -214,7 +214,7 @@ La figura del [marco de decodificadores](../arquitectura/ARQUITECTURA.md) explic
 
 ## 10. Grabar y reproducir con `--replay`
 
-1. **Grabar.** Pulsa `Grabar` (o la tecla `R`) en Hardware. El fichero queda en `recordings/` como SigMF: `<nombre>.sigmf-meta` (centro, tasa, formato) y `<nombre>.sigmf-data`. Se puede descargar y borrar desde la lista.
+1. **Grabar.** Pulsa `Grabar` (o la tecla `R`) en Hardware. El fichero queda en `recordings/` como SigMF: `<nombre>.sigmf-meta` (centro, tasa, formato) y `<nombre>.sigmf-data`. Se puede descargar y borrar desde la lista. **Límite de disco:** el servidor no deja que una grabación olvidada llene el disco. Con `--rec-min-free-mb N` (1024 por defecto) se para sola cuando al disco le quedarían menos de N MB libres, y con `--rec-max-mb N` (0 = sin tope, por defecto) cuando la carpeta de grabaciones llegaría a N MB. El tope de la grabación en curso se ve junto a su tamaño («límite 1,5 GB»). Nunca se borra nada: si no queda sitio, la web lo dice y hay que borrar grabaciones a mano.
 2. **Reproducir.** Arranca otra instancia sin placa:
 
 ```sh

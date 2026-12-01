@@ -79,7 +79,9 @@ continua (±2 bins del centro) ya viene sustituido en el espectro.
 
 **`signals`** `{"center","noise","list":[[offset_hz,bw_hz,peak_dbfs,snr_db],…]}` (~2 Hz).
 
-**`recording`** `{"on","name","bytes","seconds","dropped"}`.
+**`recording`** `{"on","name","bytes","seconds","dropped","limit"}`. `limit` es el tope en bytes de la
+grabación en curso (0 = sin tope): sale del presupuesto de disco calculado al empezar (`--rec-max-mb`,
+`--rec-min-free-mb`). Al alcanzarlo la grabación se para sola y el servidor envía un `error` que lo explica.
 
 **`error`** `{"msg"}`. Con `"level":"info"` no es un error sino un aviso informativo (la web lo
 muestra sin estilo de error). Lo envía `profile` solo al cliente que lo pidió cuando el canal de
