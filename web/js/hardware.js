@@ -182,7 +182,7 @@ function renderRec(r) {
   const b = $('#rec-btn');
   b.setAttribute('aria-pressed', r.on); b.textContent = r.on ? 'Parar' : 'Grabar';
   b.classList.toggle('primary', r.on);
-  $('#rec-info').textContent = r.on ? `${r.name} · ${fmtBytes(r.bytes)} · ${r.seconds.toFixed(0)} s${r.dropped ? ` · ${r.dropped} perdidos` : ''}` : 'Parada';
+  $('#rec-info').textContent = r.on ? `${r.name} · ${fmtBytes(r.bytes)} · ${r.seconds.toFixed(0)} s${r.dropped ? ` · ${r.dropped} perdidos` : ''}${r.limit ? ` · límite ${fmtBytes(r.limit)}` : ''}` : 'Parada';
 }
 export function toggleRecording() { send({ cmd: 'record', on: !(S.recording && S.recording.on) }); }
 

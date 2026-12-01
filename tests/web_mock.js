@@ -93,7 +93,7 @@ let nextInst = 9;
 const txPolicy = { type: 'tx_policy', enabled: true, air: true, callsign: 'EA4XYZ', max_gain: 0,
   bands: [[433050000, 434790000, 'ISM 433'], [868000000, 868600000, 'SRD 868'], [144000000, 146000000, 'VHF 2 m (indicativo)']] };
 let recFiles = [{ name: 'iq_20261115_101500.sigmf-data', size: 48e6, mtime: Date.now() / 1000 - 3600 }, { name: 'iq_20261115_101500.sigmf-meta', size: 812, mtime: Date.now() / 1000 - 3600 }];
-let rec = { type: 'recording', on: false, name: '', bytes: 0, seconds: 0, dropped: 0 };
+let rec = { type: 'recording', on: false, name: '', bytes: 0, seconds: 0, dropped: 0, limit: 0 };
 const recent = [];                       // últimos eventos dec
 
 /* ---------------- ADS-B simulado ---------------- */
@@ -230,7 +230,7 @@ function onCommand(c, m) {
     case 'dec_remove': decList = decList.filter((i) => i.inst !== m.inst); broadcastJson({ type: 'dec_list', list: decList }); break;
     case 'dec_tune': { const i = decList.find((x) => x.inst === m.inst); if (i) i.freq = m.freq; broadcastJson({ type: 'dec_list', list: decList }); break; }
     case 'record':
-      rec = m.on ? { type: 'recording', on: true, name: 'iq_mock_' + Date.now() + '.sigmf-data', bytes: 0, seconds: 0, dropped: 0 } : { ...rec, on: false };
+      rec = m.on ? { type: 'recording', on: true, name: 'iq_mock_' + Date.now() + '.sigmf-data', bytes: 0, seconds: 0, dropped: 0, limit: 0 } : { ...rec, on: false };
       if (!m.on) recFiles.unshift({ name: rec.name, size: rec.bytes, mtime: Date.now() / 1000 });
       broadcastJson(rec); break;
     case 'rec_delete': recFiles = recFiles.filter((f) => f.name !== m.name); break;

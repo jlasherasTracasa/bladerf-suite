@@ -115,6 +115,9 @@ void engine_set_channel(engine_t *e, int client, const chan_params_t *p);
 /* Grabación IQ */
 void engine_record(engine_t *e, bool on);
 int engine_delete_recording(engine_t *e, const char *name);
+/* Límites de disco de las grabaciones, en bytes: tope de la carpeta (0 = sin tope) y espacio
+ * libre que debe quedar en el disco (0 = sin reserva). Se aplican al empezar cada grabación. */
+void engine_set_rec_limits(engine_t *e, uint64_t max_dir_bytes, uint64_t min_free_bytes);
 
 /* JSON del estado completo (mensaje "status" y GET /api/status). */
 void engine_status_json(engine_t *e, sb_t *sb);

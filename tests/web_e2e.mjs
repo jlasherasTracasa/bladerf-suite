@@ -1392,6 +1392,32 @@ suites.senal_eventos = async (ctx) => {
 /* N5: persistencia. Marcadores (alta, lista, paleta, banderín sobre el espectro, ir a), histórico de eventos
  * (GET /api/events con paginación y la búsqueda de la pestaña Decodificadores) y restauración de la sesión
  * (perfil/canal/decodificadores/marcadores) tras reiniciar el servidor. Grabación real AIS con --replay. */
+/* Límite de disco de las grabaciones: con --rec-max-mb 2 la grabación se para sola, la web lo
+ * explica y con la carpeta llena no se puede volver a grabar (nunca se borra nada). */
+suites.limitegrab = async (ctx) => {
+  const port = 8816 + PO, TOPE = 2 * 1048576;
+  const srv = startServer(port, 'fm', ['--rec-max-mb', '2']);
+  await waitHttp(`http://127.0.0.1:${port}/`);
+  const pg = await openApp(ctx.br, port);
+  await pg.ev(`location.hash='hardware'`); await sleep(300);
+  await pg.clickSel('#rec-btn');
+  check('la grabación empieza con tope de carpeta', await pg.waitFor(`__app.S.recording&&__app.S.recording.on`, 3000).then(() => true, () => false));
+  const lim = await pg.ev(`__app.S.recording.limit`);
+  check('el mensaje recording lleva el tope en bytes', lim > 0 && lim <= TOPE, String(lim));
+  check('la web muestra el límite junto al tamaño', /límite/.test(await pg.ev(`document.querySelector('#rec-info').textContent`)), await pg.ev(`document.querySelector('#rec-info').textContent`));
+  check('la grabación se para sola al llegar al tope', await pg.waitFor(`!__app.S.recording.on`, 10000).then(() => true, () => false));
+  check('aviso que explica la parada', await pg.waitFor(`document.querySelector('#notices').textContent.includes('límite de disco')`, 4000).then(() => true, () => false), await pg.ev(`document.querySelector('#notices').textContent`));
+  const grab = () => fs.readdirSync(srv.rec).filter((f) => f.includes('.sigmf-'));   // la carpeta events/ no es una grabación
+  const total = grab().reduce((a, f) => a + fs.statSync(path.join(srv.rec, f)).size, 0);
+  check('lo grabado respeta el tope (con el margen de un bloque de escritura)', total >= TOPE && total <= TOPE + 5 * 1048576, `${total} B`);
+  check('no se ha borrado nada: están el .sigmf-data y el .sigmf-meta', grab().length === 2, grab().join(' '));
+  await pg.clickSel('#rec-btn'); await sleep(1500);
+  check('con la carpeta llena no se vuelve a grabar', !(await pg.ev(`__app.S.recording.on`)));
+  check('aviso de que no se puede grabar', (await pg.ev(`document.querySelector('#notices').textContent`)).includes('No se puede grabar'), await pg.ev(`document.querySelector('#notices').textContent`));
+  check('sigue habiendo una sola grabación', grab().length === 2, grab().join(' '));
+  await pg.close(); srv.kill('SIGKILL');
+};
+
 suites.persistencia = async (ctx) => {
   const tmp = `/tmp/n5-e2e-${PO}`; fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
   const port = 8815 + PO, F = 161975000;

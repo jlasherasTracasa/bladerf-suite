@@ -63,6 +63,8 @@ struct engine {
     engine_cfg_t want;     /* configuración pedida */
     unsigned dirty;        /* campos pendientes de aplicar */
     int rec_cmd;           /* 0 nada, 1 empezar, 2 parar */
+    uint64_t rec_max_dir;  /* tope de la carpeta de grabaciones en bytes (0 = sin tope) */
+    uint64_t rec_min_free; /* espacio libre que debe quedar en el disco (0 = sin reserva) */
     slot_t slots[MAX_SLOTS];
     /* estadísticas */
     double meas_rate;
@@ -1293,7 +1295,8 @@ static void send_recording(engine_t *e, int client)
     sb_t sb = {0};
     sb_printf(&sb, "{\"type\":\"recording\",\"on\":%s,\"name\":", st.active ? "true" : "false");
     sb_json_str(&sb, st.name);
-    sb_printf(&sb, ",\"bytes\":%llu,\"seconds\":%.1f,\"dropped\":%llu}", st.bytes, st.seconds, st.dropped);
+    sb_printf(&sb, ",\"bytes\":%llu,\"seconds\":%.1f,\"dropped\":%llu,\"limit\":%llu}", st.bytes, st.seconds, st.dropped,
+              st.max_bytes);
     broadcast_json(e, client, &sb);
     sb_free(&sb);
 }
@@ -1549,6 +1552,7 @@ static void *dsp_main(void *arg)
         pthread_mutex_lock(&e->lock);
         int rc = e->rec_cmd;
         e->rec_cmd = 0;
+        uint64_t rec_max_dir = e->rec_max_dir, rec_min_free = e->rec_min_free;
         pthread_mutex_unlock(&e->lock);
         if (rc == 1 && e->fpga_active) {
             send_error(e, -1, "No se puede grabar IQ con el espectro FPGA activo (no hay muestras)");
@@ -1558,11 +1562,22 @@ static void *dsp_main(void *arg)
             const source_info_t *in = source_info(e->src);
             char hw[128];
             snprintf(hw, sizeof hw, "%s %s", in->board, in->serial);
-            if (recorder_start(e->rec, source_rate(e->src), source_frequency(e->src), hw, 0, err, sizeof err) < 0)
+            /* Presupuesto de disco: se calcula una vez aquí y el grabador se para solo al agotarlo */
+            uint64_t budget = recorder_budget(e->rec, rec_max_dir, rec_min_free);
+            if (budget == 0)
+                send_error(e, -1, "No se puede grabar: se alcanzó el límite de disco de las grabaciones (borra alguna o sube --rec-max-mb / baja --rec-min-free-mb)");
+            else if (recorder_start(e->rec, source_rate(e->src), source_frequency(e->src), hw,
+                                    budget == UINT64_MAX ? 0 : budget, err, sizeof err) < 0)
                 send_error(e, -1, err);
             send_recording(e, -1);
         } else if (rc == 2) {
             recorder_stop(e->rec);
+            send_recording(e, -1);
+        }
+        /* El escritor se paró solo al agotar el presupuesto: se cierra el fichero y se avisa */
+        if (recorder_take_limit_hit(e->rec)) {
+            recorder_stop(e->rec);
+            send_error(e, -1, "Grabación detenida: se alcanzó el límite de disco de las grabaciones");
             send_recording(e, -1);
         }
 
@@ -2001,6 +2016,14 @@ void engine_record(engine_t *e, bool on)
 {
     pthread_mutex_lock(&e->lock);
     e->rec_cmd = on ? 1 : 2;
+    pthread_mutex_unlock(&e->lock);
+}
+
+void engine_set_rec_limits(engine_t *e, uint64_t max_dir_bytes, uint64_t min_free_bytes)
+{
+    pthread_mutex_lock(&e->lock);
+    e->rec_max_dir = max_dir_bytes;
+    e->rec_min_free = min_free_bytes;
     pthread_mutex_unlock(&e->lock);
 }
 

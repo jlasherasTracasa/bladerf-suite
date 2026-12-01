@@ -1066,6 +1066,9 @@ static void usage(const char *prog)
            "  --no-gpu             espectro en CPU\n"
            "  --web DIR            carpeta de la interfaz web (por defecto web/)\n"
            "  --recdir DIR         carpeta de grabaciones (recordings/)\n"
+           "  --rec-max-mb N       tope de la carpeta de grabaciones en MB (0 = sin tope, por defecto): al llegar,\n"
+           "                       la grabación se para sola; nunca se borra nada\n"
+           "  --rec-min-free-mb N  espacio libre que debe quedar en el disco, en MB (1024; 0 = sin reserva)\n"
            "  --state FICHERO      sesión (perfil, canal, decodificadores…) que se restaura al arrancar\n"
            "                       (junto a la configuración: session.json; 'none' = sin sesión)\n"
            "  --no-restore         no restaura la sesión guardada (sí la sigue guardando)\n"
@@ -1099,7 +1102,8 @@ static void usage(const char *prog)
 enum {
     O_HOST = 256, O_PORT, O_SERIAL, O_REPLAY, O_RATE, O_FREQ, O_NOGPU, O_WEB, O_RECDIR, O_CONFIG, O_PROFILE,
     O_DECODE, O_PRINT, O_LOGEV, O_DURATION, O_GEN, O_GENP, O_GENF, O_GENC, O_GENR, O_OUT, O_ETX, O_ETXA, O_CALL,
-    O_TXG, O_TVTS, O_RFAST, O_LABELS, O_FPGALAB, O_NOFPGALAB, O_STATE, O_NORESTORE, O_EVDIR, O_EVMAX
+    O_TXG, O_TVTS, O_RFAST, O_LABELS, O_FPGALAB, O_NOFPGALAB, O_STATE, O_NORESTORE, O_EVDIR, O_EVMAX,
+    O_RECMAX, O_RECFREE
 };
 
 static const struct option LONGOPTS[] = {
@@ -1110,7 +1114,8 @@ static const struct option LONGOPTS[] = {
     {"gen-params", 1, 0, O_GENP}, {"gen-freq", 1, 0, O_GENF}, {"gen-center", 1, 0, O_GENC},
     {"gen-rate", 1, 0, O_GENR}, {"out", 1, 0, O_OUT}, {"enable-tx", 0, 0, O_ETX}, {"enable-tx-air", 0, 0, O_ETXA},
     {"callsign", 1, 0, O_CALL}, {"tx-max-gain", 1, 0, O_TXG}, {"tv-ts", 1, 0, O_TVTS}, {"replay-fast", 0, 0, O_RFAST}, {"labels", 1, 0, O_LABELS}, {"fpga-lab", 2, 0, O_FPGALAB}, {"no-fpga-lab", 0, 0, O_NOFPGALAB}, {"state", 1, 0, O_STATE}, {"no-restore", 0, 0, O_NORESTORE}, {"events-dir", 1, 0, O_EVDIR},
-    {"events-max-mb", 1, 0, O_EVMAX}, {"help", 0, 0, 'h'}, {0, 0, 0, 0},
+    {"events-max-mb", 1, 0, O_EVMAX}, {"rec-max-mb", 1, 0, O_RECMAX}, {"rec-min-free-mb", 1, 0, O_RECFREE},
+    {"help", 0, 0, 'h'}, {0, 0, 0, 0},
 };
 
 static bool is_dir(const char *p)
@@ -1210,6 +1215,7 @@ int main(int argc, char **argv)
     const char *state_arg = NULL, *evdir_arg = NULL;
     bool no_restore = false;
     long ev_max_mb = 512;
+    long rec_max_mb = 0, rec_min_free_mb = 1024; /* límites de disco de las grabaciones (MB) */
     double duration = 0;
     tx_policy_t pol = {0};
     int c;
@@ -1254,6 +1260,8 @@ int main(int argc, char **argv)
         case O_NORESTORE: no_restore = true; break;
         case O_EVDIR: evdir_arg = optarg; break;
         case O_EVMAX: ev_max_mb = atol(optarg); if (ev_max_mb < 0) ev_max_mb = 0; break;
+        case O_RECMAX: rec_max_mb = atol(optarg); if (rec_max_mb < 0) rec_max_mb = 0; break;
+        case O_RECFREE: rec_min_free_mb = atol(optarg); if (rec_min_free_mb < 0) rec_min_free_mb = 0; break;
         case O_ETX: pol.enabled = true; break;
         case O_ETXA: pol.air = true; pol.enabled = true; break;
         case O_CALL: snprintf(pol.callsign, sizeof pol.callsign, "%s", optarg); break;
@@ -1433,6 +1441,7 @@ int main(int argc, char **argv)
         return 1;
     }
     engine_set_host(app.eng, app.host);
+    engine_set_rec_limits(app.eng, (uint64_t)rec_max_mb << 20, (uint64_t)rec_min_free_mb << 20);
     if (!replay)
         engine_set_fpga_images(app.eng, app.fpga_lab_path, app.fpga_dirs, &fload);
     if (replay_fast) {
