@@ -1101,6 +1101,8 @@ static float dcest_push(dcest_t *d, float y, float pw)
 static void ais_process(void *st, const cf32 *iq, int n, double now, dec_emit_fn emit, void *ctx)
 {
     ais_t *a = st;
+    if (n <= 0)
+        return; /* bloque vacío: no hay nada que procesar y los búferes pueden no existir aún */
     if (n > a->tmp_cap) {
         a->tmp_cap = n + 4096;
         a->tmp = realloc(a->tmp, sizeof(float) * (size_t)a->tmp_cap);

@@ -450,5 +450,17 @@ int main(void)
     test_snr();
     test_noise();
     test_state();
+    /* bloque vacío como primera llamada: antes copiaba desde NULL (lo encontró el fuzz) */
+    {
+        char err[200];
+        dec_cfg_t cfg = {.rate = 48000, .freq_hz = 162025000, .center_hz = 162025000, .loc_valid = true, .lat = 57.7, .lon = 11.9};
+        void *st = DEC_AIS.create(&cfg, err, sizeof err);
+        evs_t ev = {0};
+        CHECK(st != NULL);
+        DEC_AIS.process(st, NULL, 0, 0.0, tu_collect, &ev);
+        DEC_AIS.process(st, NULL, 0, 0.0, tu_collect, &ev);
+        DEC_AIS.destroy(st);
+        evs_free(&ev);
+    }
     return TEST_SUMMARY();
 }
