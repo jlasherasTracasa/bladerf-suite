@@ -1,0 +1,58 @@
+/* Primer uso: aviso de primera visita, glosario y recorrido guiado de 6 pasos. */
+suites.primeruso = async (ctx) => {
+  const q = (sel) => `document.querySelector(${JSON.stringify(sel)})`;
+  const pg0 = await openApp(ctx.br, ctx.fm.port);
+  await pg0.ev(`localStorage.removeItem('tour-done');0`); pg0.close();
+  const pg = await openApp(ctx.br, ctx.fm.port);
+  check('primera visita: el botón «?» lleva el punto de aviso', await pg.ev(`${q('#btn-help')}.classList.contains('hint')`));
+  check('el recorrido no se abre solo', await pg.ev(`${q('#tour')}.hidden`));
+  // --- glosario
+  await pg.ev(`${q('#btn-help')}.click();0`); await sleep(200);
+  await pg.ev(`${q('#btn-gloss')}.click();0`); await sleep(200);
+  check('el glosario se abre desde la ayuda y la ayuda se cierra', await pg.ev(`${q('#gloss-dlg')}.open&&!${q('#help-dlg')}.open`));
+  const nTerms = await pg.ev(`document.querySelectorAll('#gloss-list dt').length`);
+  check('el glosario tiene al menos 12 términos, entre ellos dBFS, squelch y CFAR', nTerms >= 12 && await pg.ev(`!!(document.getElementById('gl-dbfs')&&document.getElementById('gl-squelch')&&document.getElementById('gl-cfar'))`), String(nTerms));
+  check('cada término remite a un apartado de la guía', await pg.ev(`[...document.querySelectorAll('#gloss-list dd')].every(d=>/Guía de uso, §[0-9]+/.test(d.textContent))`));
+  await pg.ev(`(()=>{const i=${q('#gloss-q')};i.value='squelch';i.dispatchEvent(new Event('input'));return 0})()`);
+  const nF = await pg.ev(`document.querySelectorAll('#gloss-list dt').length`);
+  check('la búsqueda filtra los términos', nF >= 1 && nF < nTerms, `${nF} de ${nTerms}`);
+  await pg.ev(`(()=>{const i=${q('#gloss-q')};i.value='zzzz';i.dispatchEvent(new Event('input'));return 0})()`);
+  check('sin coincidencias se dice', (await pg.ev(`${q('#gloss-list')}.textContent`)).includes('Ningún término'));
+  await pg.key('Escape'); await sleep(200);
+  check('Esc cierra el glosario', !(await pg.ev(`${q('#gloss-dlg')}.open`)));
+  await pg.ev(`${q('#sm-txt')}.click();0`); await sleep(200);
+  check('pulsar un término de la interfaz (dBFS del medidor) abre el glosario en ese término', await pg.ev(`${q('#gloss-dlg')}.open&&document.getElementById('gl-dbfs').classList.contains('sel')`));
+  await pg.key('Escape'); await sleep(200);
+  // --- recorrido guiado
+  await pg.ev(`${q('#btn-help')}.click();0`); await sleep(200);
+  await pg.ev(`${q('#btn-tour')}.click();0`); await sleep(300);
+  check('el recorrido se abre desde la ayuda en el paso 1 de 6', await pg.ev(`!${q('#tour')}.hidden&&!${q('#help-dlg')}.open&&${q('#tour-n')}.textContent==='Paso 1 de 6'`), await pg.ev(`${q('#tour-n')}.textContent`));
+  check('el paso 1 resalta la etiqueta de la fuente y «Anterior» está desactivado', await pg.ev(`document.querySelectorAll('.tour-target').length===1&&${q('#st-dev')}.classList.contains('tour-target')&&${q('#tour-prev')}.disabled`));
+  const titles = [await pg.ev(`${q('#tour-t')}.textContent`)];
+  for (let i = 2; i <= 6; i++) { await pg.ev(`${q('#tour-next')}.click();0`); await sleep(250); titles.push(await pg.ev(`${q('#tour-t')}.textContent`)); if (i === 4) check('el paso 4 cambia a la pestaña Protocolos y resalta su pestaña', await pg.ev(`location.hash==='#protocolos'&&${q('#tab-protocolos')}.classList.contains('tour-target')&&${q('#tab-protocolos')}.getAttribute('aria-selected')==='true'`)); }
+  check('seis pasos con títulos distintos', new Set(titles).size === 6 && titles.every((t) => t.length > 3), titles.join(' | '));
+  check('en el último paso el botón dice «Terminar»', (await pg.ev(`${q('#tour-next')}.textContent`)) === 'Terminar' && (await pg.ev(`${q('#tour-n')}.textContent`)) === 'Paso 6 de 6');
+  await pg.ev(`${q('#tour-prev')}.click();0`); await sleep(200);
+  check('«Anterior» vuelve al paso 5', (await pg.ev(`${q('#tour-n')}.textContent`)) === 'Paso 5 de 6');
+  await pg.ev(`${q('#tour-next')}.click();0`); await sleep(200); await pg.ev(`${q('#tour-next')}.click();0`); await sleep(300);
+  check('al terminar se oculta, no queda nada resaltado y desaparece el punto de aviso', await pg.ev(`${q('#tour')}.hidden&&document.querySelectorAll('.tour-target').length===0&&!${q('#btn-help')}.classList.contains('hint')`));
+  check('se recuerda que el recorrido ya se hizo', (await pg.ev(`localStorage.getItem('tour-done')`)) === '1');
+  await pg.ev(`import('/js/tour.js').then(m=>{m.startTour();return 0})`); await sleep(300);
+  await pg.key('Escape'); await sleep(250);
+  check('Esc cierra el recorrido y el foco vuelve al botón «?»', await pg.ev(`${q('#tour')}.hidden&&document.activeElement.id==='btn-help'`));
+  // --- paleta de órdenes
+  await pg.key('k', { modifiers: 2 }); await sleep(250); await pg.type('glosario'); await sleep(250);
+  check('la paleta ofrece el glosario', /Glosario/.test(await pg.ev(`${q('#pal-list')}.textContent`)), await pg.ev(`${q('#pal-list')}.textContent`));
+  await pg.key('Escape'); await sleep(200);
+  await pg.key('k', { modifiers: 2 }); await sleep(250); await pg.type('recorrido'); await sleep(250);
+  check('la paleta ofrece el recorrido guiado', /Recorrido guiado/.test(await pg.ev(`${q('#pal-list')}.textContent`)));
+  await pg.key('Escape'); await sleep(200);
+  pg.close();
+  const pg2 = await openApp(ctx.br, ctx.fm.port);
+  check('segunda visita: sin punto de aviso', !(await pg2.ev(`${q('#btn-help')}.classList.contains('hint')`)));
+  pg2.close();
+  const pg3 = await openApp(ctx.br, ctx.fm.port, { hash: '#tour' });
+  check('la dirección con #tour abre el recorrido', await pg3.waitFor(`!${q('#tour')}.hidden`, 3000).then(() => true, () => false));
+  await pg3.ev(`${q('#tour-skip')}.click();0`); pg3.close();
+};
+

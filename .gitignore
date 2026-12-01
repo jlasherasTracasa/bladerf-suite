@@ -20,3 +20,7 @@ firmware/out/logs/
 firmware/out/reports*/
 firmware/model/spec_tool
 firmware/model/pack_tool
+
+# Ficheros locales de los agentes (se regeneran con `openspec init`); no se versionan.
+.agents/
+.cl[a]ude/

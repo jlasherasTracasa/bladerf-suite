@@ -1,0 +1,24 @@
+--- a/docs/uso/GUIA.md
++++ b/docs/uso/GUIA.md
+@@ -44,8 +44,9 @@
+ 1. **Libera el equipo.** El bladeRF solo lo puede tener abierto un programa; si otro servicio (p. ej. OpenWebRX) lo usa, el servidor no podrá abrirlo ([§16](#16-solución-de-problemas)).
+ 2. **Arranca el servidor.** Lee el registro: debe decir la placa, la versión de la FPGA y la dirección web.
+ 3. **Abre la URL que imprime el servidor** al arrancar (un recuadro con `http://127.0.0.1:<puerto>/`). El puerto es **aleatorio en cada arranque** (lo elige el sistema); para uno fijo usa `--port N` o la clave `"port"` de `config.json`. El servidor solo escucha en `127.0.0.1`; para otra máquina, [§15](#15-usar-el-servidor-desde-otra-máquina).
+-4. **Mira la barra superior:** conexión, fuente (bladeRF o fichero), tasa, carga del hilo DSP, temperatura, clientes y overruns. El botón **?** abre los atajos de teclado.
+-5. **Primera comprobación sin antena:** si no tienes nada conectado, usa [§14](#14-probar-sin-antena-con---gen).
++4. **Mira la barra superior:** conexión, fuente (bladeRF o fichero), tasa, carga del hilo DSP, temperatura, clientes y overruns. El botón **?** abre los atajos de teclado, el **recorrido guiado** de 6 pasos y el **glosario** (dBFS, squelch, CFAR…); la primera vez lleva un punto de aviso. También están en la paleta (Ctrl+K) y el recorrido se abre solo con `#tour` al final de la dirección.
++5. **Sin placa: modo demostración.** `make demo` genera una emisora de FM con RDS sintética y la reproduce en bucle; no abre el bladeRF. Sirve para conocer la interfaz (escucha 100,4 MHz y mira los mensajes RDS).
++6. **Primera comprobación sin antena:** si no tienes nada conectado, usa [§14](#14-probar-sin-antena-con---gen).
+ 
+ Opciones útiles: `--port`, `--host`, `--serial`, `--rate`, `--freq`, `--no-gpu`, `--recdir`, `--config`, `--profile`, `--decode id[@Hz]`, `--print`, `--duration` y `-v`. La configuración (centro, tasa, ganancia, FFT, ubicación…) se guarda en `~/.config/bladerf-lab/config.json`.
+ 
+--- a/PLAN.md
++++ b/PLAN.md
+@@ -141,6 +141,7 @@
+ | W8 | Manipulación directa del espectro: clic para sintonizar, rueda con pasos por modo, arrastrar los bordes del filtro, zoom y desplazamiento con inercia, doble clic centra; atajos de teclado y paleta de órdenes (Ctrl+K) | **Sonnet** | Todas las tareas de W7 de sintonía se hacen sin tocar un campo de texto; hoja de atajos en la ayuda |
+ | W9 | «¿Qué es esta señal?»: al pulsar una señal detectada se proponen decodificadores por banda, ancho y forma espectral, con un clic para añadirlos; eventos con búsqueda, filtros, fijar, panel de detalle y copiar/exportar | **Sonnet** | De señal detectada a primer mensaje decodificado en ≤ 2 clics |
+ | W10 | Estado y errores comprensibles: barra única (fuente, enlace USB 2/3, pérdidas, GPU, carga por decodificador), avisos no bloqueantes con la acción que los resuelve, `waiting`/`error` explicados, reconexión que restaura sesión y audio | **Sonnet** | Ningún error se muestra solo como texto crudo del servidor; cortar y volver la red no pierde el estado |
++| W11a✔ | Primer uso (cambio OpenSpec 03): glosario de 14 términos, recorrido guiado de 6 pasos, punto de aviso en la primera visita, estados vacíos con instrucciones y `make demo` sin placa. Queda de W11 la validación con una persona sin experiencia (la hace el usuario) | — | batería web `primeruso` |
+ | W11 | Primer uso: recorrido guiado de 6 pasos, estados vacíos que dicen qué hacer, glosario emergente (dBFS, squelch, CFAR…) enlazado a la guía, modo demostración con una grabación incluida cuando no hay placa | **Sonnet** | Una persona sin experiencia en radio completa 3 tareas de W7 sin leer la documentación (lo valida el usuario) |
+ | W12 | Fluidez: cascada y espectro en WebGL dentro de un *worker* (OffscreenCanvas) con alternativa 2D, tablas virtualizadas con 10 000 eventos, memoria acotada tras 8 h | **Sonnet** | 60 imágenes/s a 4K con CPU del navegador < 25 % de un núcleo; sin crecimiento de memoria en la prueba larga |
+ | W13 | Accesibilidad: todo manejable con teclado, foco visible, roles ARIA, respeto de «reducir movimiento», paletas de cascada aptas para daltonismo, zoom al 200 % sin solapes | **Sonnet** | Recorrido completo con teclado en las pruebas; contraste AA medido |

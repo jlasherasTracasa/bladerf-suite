@@ -1,0 +1,299 @@
+--- a/src/util/recorder.h
++++ b/src/util/recorder.h
+@@ -26,6 +26,7 @@
+     unsigned long long bytes;
+     double seconds;
+     unsigned long long dropped; /* muestras perdidas por disco lento */
++    unsigned long long max_bytes; /* tope de esta grabación en bytes (0 = sin tope) */
+ } recorder_status_t;
+ 
+ recorder_t *recorder_create(const char *dir);
+@@ -37,6 +38,14 @@
+ /* Llamado desde el hilo DSP: encola n muestras IQ (Q11). No bloquea. */
+ void recorder_push(recorder_t *r, const int16_t *iq, unsigned n);
+ void recorder_status(recorder_t *r, recorder_status_t *st);
++/* Suma en bytes de los ficheros regulares de la carpeta de grabaciones (sin subcarpetas). */
++uint64_t recorder_dir_bytes(const recorder_t *r);
++/* Bytes que todavía se pueden grabar sin pasar de max_dir_bytes en la carpeta (0 = sin tope
++ * de carpeta) ni dejar el disco con menos de min_free_bytes libres (0 = sin reserva).
++ * Devuelve 0 si no queda sitio y UINT64_MAX si no hay ningún límite que aplicar. */
++uint64_t recorder_budget(const recorder_t *r, uint64_t max_dir_bytes, uint64_t min_free_bytes);
++/* true una sola vez después de que el escritor se pare por alcanzar max_bytes. */
++bool recorder_take_limit_hit(recorder_t *r);
+ /* Borra una grabación (los dos ficheros SigMF o el fichero dado). */
+ int recorder_delete(recorder_t *r, const char *name);
+ 
+--- a/src/util/recorder.c
++++ b/src/util/recorder.c
+@@ -5,12 +5,14 @@
+ 
+ #include "strbuf.h"
+ 
++#include <dirent.h>
+ #include <errno.h>
+ #include <pthread.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <sys/stat.h>
++#include <sys/statvfs.h>
+ #include <unistd.h>
+ 
+ #define RING_BYTES (256u << 20) /* 256 MiB: ~0,8 s a 61 Msps, ~27 s a 2,4 Msps */
+@@ -23,6 +25,7 @@
+     bool thread_running;
+     bool active;
+     bool stopping;
++    bool limit_hit; /* el escritor paró por max_bytes; lo recoge recorder_take_limit_hit */
+     /* búfer circular */
+     uint8_t *ring;
+     size_t head, tail, fill; /* en bytes; head = escritura, tail = lectura */
+@@ -103,6 +106,7 @@
+         if (r->max_bytes && r->written >= r->max_bytes) {
+             LOG_I("Grabación: alcanzado el tamaño máximo");
+             r->stopping = true;
++            r->limit_hit = true;
+         }
+     }
+     pthread_mutex_unlock(&r->lock);
+@@ -142,6 +146,7 @@
+     r->head = r->tail = r->fill = 0;
+     r->written = r->dropped = 0;
+     r->stopping = false;
++    r->limit_hit = false;
+     write_meta(r); /* se reescribe al terminar con las estadísticas finales */
+     pthread_mutex_lock(&r->lock);
+     r->active = true;
+@@ -201,9 +206,61 @@
+     st->bytes = r->written;
+     st->seconds = r->rate ? r->written / 4.0 / r->rate : 0;
+     st->dropped = r->dropped;
++    st->max_bytes = r->max_bytes;
+     pthread_mutex_unlock(&r->lock);
+ }
+ 
++uint64_t recorder_dir_bytes(const recorder_t *r)
++{
++    uint64_t total = 0;
++    DIR *d = opendir(r->dir);
++    if (!d)
++        return 0;
++    struct dirent *de;
++    while ((de = readdir(d))) {
++        if (de->d_name[0] == '.')
++            continue;
++        char path[800];
++        snprintf(path, sizeof path, "%s/%s", r->dir, de->d_name);
++        struct stat st;
++        if (stat(path, &st) == 0 && S_ISREG(st.st_mode))
++            total += (uint64_t)st.st_size;
++    }
++    closedir(d);
++    return total;
++}
++
++/* El presupuesto es el menor de los dos márgenes: lo que falta para llenar la carpeta y lo
++ * que sobra en el disco por encima de la reserva. Se calcula al empezar a grabar y se pasa
++ * a recorder_start como max_bytes: así el hilo DSP no consulta el disco mientras graba. */
++uint64_t recorder_budget(const recorder_t *r, uint64_t max_dir_bytes, uint64_t min_free_bytes)
++{
++    uint64_t budget = UINT64_MAX;
++    if (max_dir_bytes) {
++        uint64_t used = recorder_dir_bytes(r);
++        budget = used >= max_dir_bytes ? 0 : max_dir_bytes - used;
++    }
++    if (min_free_bytes) {
++        struct statvfs vfs;
++        if (statvfs(r->dir, &vfs) == 0) {
++            uint64_t free_b = (uint64_t)vfs.f_bavail * (uint64_t)vfs.f_frsize;
++            uint64_t room = free_b > min_free_bytes ? free_b - min_free_bytes : 0;
++            if (room < budget)
++                budget = room;
++        }
++    }
++    return budget;
++}
++
++bool recorder_take_limit_hit(recorder_t *r)
++{
++    pthread_mutex_lock(&r->lock);
++    bool hit = r->limit_hit;
++    r->limit_hit = false;
++    pthread_mutex_unlock(&r->lock);
++    return hit;
++}
++
+ int recorder_delete(recorder_t *r, const char *name)
+ {
+     if (!name[0] || strchr(name, '/') || name[0] == '.')
+--- a/src/engine.h
++++ b/src/engine.h
+@@ -115,6 +115,9 @@
+ /* Grabación IQ */
+ void engine_record(engine_t *e, bool on);
+ int engine_delete_recording(engine_t *e, const char *name);
++/* Límites de disco de las grabaciones, en bytes: tope de la carpeta (0 = sin tope) y espacio
++ * libre que debe quedar en el disco (0 = sin reserva). Se aplican al empezar cada grabación. */
++void engine_set_rec_limits(engine_t *e, uint64_t max_dir_bytes, uint64_t min_free_bytes);
+ 
+ /* JSON del estado completo (mensaje "status" y GET /api/status). */
+ void engine_status_json(engine_t *e, sb_t *sb);
+--- a/src/engine.c
++++ b/src/engine.c
+@@ -63,6 +63,8 @@
+     engine_cfg_t want;     /* configuración pedida */
+     unsigned dirty;        /* campos pendientes de aplicar */
+     int rec_cmd;           /* 0 nada, 1 empezar, 2 parar */
++    uint64_t rec_max_dir;  /* tope de la carpeta de grabaciones en bytes (0 = sin tope) */
++    uint64_t rec_min_free; /* espacio libre que debe quedar en el disco (0 = sin reserva) */
+     slot_t slots[MAX_SLOTS];
+     /* estadísticas */
+     double meas_rate;
+@@ -1293,7 +1295,8 @@
+     sb_t sb = {0};
+     sb_printf(&sb, "{\"type\":\"recording\",\"on\":%s,\"name\":", st.active ? "true" : "false");
+     sb_json_str(&sb, st.name);
+-    sb_printf(&sb, ",\"bytes\":%llu,\"seconds\":%.1f,\"dropped\":%llu}", st.bytes, st.seconds, st.dropped);
++    sb_printf(&sb, ",\"bytes\":%llu,\"seconds\":%.1f,\"dropped\":%llu,\"limit\":%llu}", st.bytes, st.seconds, st.dropped,
++              st.max_bytes);
+     broadcast_json(e, client, &sb);
+     sb_free(&sb);
+ }
+@@ -1549,6 +1552,7 @@
+         pthread_mutex_lock(&e->lock);
+         int rc = e->rec_cmd;
+         e->rec_cmd = 0;
++        uint64_t rec_max_dir = e->rec_max_dir, rec_min_free = e->rec_min_free;
+         pthread_mutex_unlock(&e->lock);
+         if (rc == 1 && e->fpga_active) {
+             send_error(e, -1, "No se puede grabar IQ con el espectro FPGA activo (no hay muestras)");
+@@ -1558,13 +1562,25 @@
+             const source_info_t *in = source_info(e->src);
+             char hw[128];
+             snprintf(hw, sizeof hw, "%s %s", in->board, in->serial);
+-            if (recorder_start(e->rec, source_rate(e->src), source_frequency(e->src), hw, 0, err, sizeof err) < 0)
++            /* Presupuesto de disco: se calcula una vez aquí y el grabador se para solo al agotarlo */
++            uint64_t budget = recorder_budget(e->rec, rec_max_dir, rec_min_free);
++            if (budget == 0)
++                send_error(e, -1, "No se puede grabar: se alcanzó el límite de disco de las grabaciones (borra alguna o "
++                                  "sube --rec-max-mb / baja --rec-min-free-mb)");
++            else if (recorder_start(e->rec, source_rate(e->src), source_frequency(e->src), hw,
++                                    budget == UINT64_MAX ? 0 : budget, err, sizeof err) < 0)
+                 send_error(e, -1, err);
+             send_recording(e, -1);
+         } else if (rc == 2) {
+             recorder_stop(e->rec);
+             send_recording(e, -1);
+         }
++        /* El escritor se paró solo al agotar el presupuesto: se cierra el fichero y se avisa */
++        if (recorder_take_limit_hit(e->rec)) {
++            recorder_stop(e->rec);
++            send_error(e, -1, "Grabación detenida: se alcanzó el límite de disco de las grabaciones");
++            send_recording(e, -1);
++        }
+ 
+         /* Errores de lectura del hilo lector (con el mismo ritmo de aviso de siempre) */
+         pthread_mutex_lock(&e->rg_m);
+@@ -2004,6 +2020,14 @@
+     pthread_mutex_unlock(&e->lock);
+ }
+ 
++void engine_set_rec_limits(engine_t *e, uint64_t max_dir_bytes, uint64_t min_free_bytes)
++{
++    pthread_mutex_lock(&e->lock);
++    e->rec_max_dir = max_dir_bytes;
++    e->rec_min_free = min_free_bytes;
++    pthread_mutex_unlock(&e->lock);
++}
++
+ int engine_delete_recording(engine_t *e, const char *name)
+ {
+     recorder_status_t st;
+--- a/src/main.c
++++ b/src/main.c
+@@ -1066,6 +1066,9 @@
+            "  --no-gpu             espectro en CPU\n"
+            "  --web DIR            carpeta de la interfaz web (por defecto web/)\n"
+            "  --recdir DIR         carpeta de grabaciones (recordings/)\n"
++           "  --rec-max-mb N       tope de la carpeta de grabaciones en MB (0 = sin tope, por defecto): al llegar,\n"
++           "                       la grabación se para sola; nunca se borra nada\n"
++           "  --rec-min-free-mb N  espacio libre que debe quedar en el disco, en MB (1024; 0 = sin reserva)\n"
+            "  --state FICHERO      sesión (perfil, canal, decodificadores…) que se restaura al arrancar\n"
+            "                       (junto a la configuración: session.json; 'none' = sin sesión)\n"
+            "  --no-restore         no restaura la sesión guardada (sí la sigue guardando)\n"
+@@ -1099,7 +1102,8 @@
+ enum {
+     O_HOST = 256, O_PORT, O_SERIAL, O_REPLAY, O_RATE, O_FREQ, O_NOGPU, O_WEB, O_RECDIR, O_CONFIG, O_PROFILE,
+     O_DECODE, O_PRINT, O_LOGEV, O_DURATION, O_GEN, O_GENP, O_GENF, O_GENC, O_GENR, O_OUT, O_ETX, O_ETXA, O_CALL,
+-    O_TXG, O_TVTS, O_RFAST, O_LABELS, O_FPGALAB, O_NOFPGALAB, O_STATE, O_NORESTORE, O_EVDIR, O_EVMAX
++    O_TXG, O_TVTS, O_RFAST, O_LABELS, O_FPGALAB, O_NOFPGALAB, O_STATE, O_NORESTORE, O_EVDIR, O_EVMAX,
++    O_RECMAX, O_RECFREE
+ };
+ 
+ static const struct option LONGOPTS[] = {
+@@ -1110,7 +1114,8 @@
+     {"gen-params", 1, 0, O_GENP}, {"gen-freq", 1, 0, O_GENF}, {"gen-center", 1, 0, O_GENC},
+     {"gen-rate", 1, 0, O_GENR}, {"out", 1, 0, O_OUT}, {"enable-tx", 0, 0, O_ETX}, {"enable-tx-air", 0, 0, O_ETXA},
+     {"callsign", 1, 0, O_CALL}, {"tx-max-gain", 1, 0, O_TXG}, {"tv-ts", 1, 0, O_TVTS}, {"replay-fast", 0, 0, O_RFAST}, {"labels", 1, 0, O_LABELS}, {"fpga-lab", 2, 0, O_FPGALAB}, {"no-fpga-lab", 0, 0, O_NOFPGALAB}, {"state", 1, 0, O_STATE}, {"no-restore", 0, 0, O_NORESTORE}, {"events-dir", 1, 0, O_EVDIR},
+-    {"events-max-mb", 1, 0, O_EVMAX}, {"help", 0, 0, 'h'}, {0, 0, 0, 0},
++    {"events-max-mb", 1, 0, O_EVMAX}, {"rec-max-mb", 1, 0, O_RECMAX}, {"rec-min-free-mb", 1, 0, O_RECFREE},
++    {"help", 0, 0, 'h'}, {0, 0, 0, 0},
+ };
+ 
+ static bool is_dir(const char *p)
+@@ -1210,6 +1215,7 @@
+     const char *state_arg = NULL, *evdir_arg = NULL;
+     bool no_restore = false;
+     long ev_max_mb = 512;
++    long rec_max_mb = 0, rec_min_free_mb = 1024; /* límites de disco de las grabaciones (MB) */
+     double duration = 0;
+     tx_policy_t pol = {0};
+     int c;
+@@ -1254,6 +1260,8 @@
+         case O_NORESTORE: no_restore = true; break;
+         case O_EVDIR: evdir_arg = optarg; break;
+         case O_EVMAX: ev_max_mb = atol(optarg); if (ev_max_mb < 0) ev_max_mb = 0; break;
++        case O_RECMAX: rec_max_mb = atol(optarg); if (rec_max_mb < 0) rec_max_mb = 0; break;
++        case O_RECFREE: rec_min_free_mb = atol(optarg); if (rec_min_free_mb < 0) rec_min_free_mb = 0; break;
+         case O_ETX: pol.enabled = true; break;
+         case O_ETXA: pol.air = true; pol.enabled = true; break;
+         case O_CALL: snprintf(pol.callsign, sizeof pol.callsign, "%s", optarg); break;
+@@ -1433,6 +1441,7 @@
+         return 1;
+     }
+     engine_set_host(app.eng, app.host);
++    engine_set_rec_limits(app.eng, (uint64_t)rec_max_mb << 20, (uint64_t)rec_min_free_mb << 20);
+     if (!replay)
+         engine_set_fpga_images(app.eng, app.fpga_lab_path, app.fpga_dirs, &fload);
+     if (replay_fast) {
+--- a/web/js/hardware.js
++++ b/web/js/hardware.js
+@@ -182,7 +182,7 @@
+   const b = $('#rec-btn');
+   b.setAttribute('aria-pressed', r.on); b.textContent = r.on ? 'Parar' : 'Grabar';
+   b.classList.toggle('primary', r.on);
+-  $('#rec-info').textContent = r.on ? `${r.name} · ${fmtBytes(r.bytes)} · ${r.seconds.toFixed(0)} s${r.dropped ? ` · ${r.dropped} perdidos` : ''}` : 'Parada';
++  $('#rec-info').textContent = r.on ? `${r.name} · ${fmtBytes(r.bytes)} · ${r.seconds.toFixed(0)} s${r.dropped ? ` · ${r.dropped} perdidos` : ''}${r.limit ? ` · límite ${fmtBytes(r.limit)}` : ''}` : 'Parada';
+ }
+ export function toggleRecording() { send({ cmd: 'record', on: !(S.recording && S.recording.on) }); }
+ 
+--- a/tests/web_mock.js
++++ b/tests/web_mock.js
+@@ -93,7 +93,7 @@
+ const txPolicy = { type: 'tx_policy', enabled: true, air: true, callsign: 'EA4XYZ', max_gain: 0,
+   bands: [[433050000, 434790000, 'ISM 433'], [868000000, 868600000, 'SRD 868'], [144000000, 146000000, 'VHF 2 m (indicativo)']] };
+ let recFiles = [{ name: 'iq_20261115_101500.sigmf-data', size: 48e6, mtime: Date.now() / 1000 - 3600 }, { name: 'iq_20261115_101500.sigmf-meta', size: 812, mtime: Date.now() / 1000 - 3600 }];
+-let rec = { type: 'recording', on: false, name: '', bytes: 0, seconds: 0, dropped: 0 };
++let rec = { type: 'recording', on: false, name: '', bytes: 0, seconds: 0, dropped: 0, limit: 0 };
+ const recent = [];                       // últimos eventos dec
+ 
+ /* ---------------- ADS-B simulado ---------------- */
+@@ -230,7 +230,7 @@
+     case 'dec_remove': decList = decList.filter((i) => i.inst !== m.inst); broadcastJson({ type: 'dec_list', list: decList }); break;
+     case 'dec_tune': { const i = decList.find((x) => x.inst === m.inst); if (i) i.freq = m.freq; broadcastJson({ type: 'dec_list', list: decList }); break; }
+     case 'record':
+-      rec = m.on ? { type: 'recording', on: true, name: 'iq_mock_' + Date.now() + '.sigmf-data', bytes: 0, seconds: 0, dropped: 0 } : { ...rec, on: false };
++      rec = m.on ? { type: 'recording', on: true, name: 'iq_mock_' + Date.now() + '.sigmf-data', bytes: 0, seconds: 0, dropped: 0, limit: 0 } : { ...rec, on: false };
+       if (!m.on) recFiles.unshift({ name: rec.name, size: rec.bytes, mtime: Date.now() / 1000 });
+       broadcastJson(rec); break;
+     case 'rec_delete': recFiles = recFiles.filter((f) => f.name !== m.name); break;

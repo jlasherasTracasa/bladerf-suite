@@ -1,0 +1,34 @@
+--- a/docs/arquitectura/WEBSOCKET.md
++++ b/docs/arquitectura/WEBSOCKET.md
+@@ -79,7 +79,9 @@
+ 
+ **`signals`** `{"center","noise","list":[[offset_hz,bw_hz,peak_dbfs,snr_db],…]}` (~2 Hz).
+ 
+-**`recording`** `{"on","name","bytes","seconds","dropped"}`.
++**`recording`** `{"on","name","bytes","seconds","dropped","limit"}`. `limit` es el tope en bytes de la
++grabación en curso (0 = sin tope): sale del presupuesto de disco calculado al empezar (`--rec-max-mb`,
++`--rec-min-free-mb`). Al alcanzarlo la grabación se para sola y el servidor envía un `error` que lo explica.
+ 
+ **`error`** `{"msg"}`. Con `"level":"info"` no es un error sino un aviso informativo (la web lo
+ muestra sin estilo de error). Lo envía `profile` solo al cliente que lo pidió cuando el canal de
+--- a/docs/uso/GUIA.md
++++ b/docs/uso/GUIA.md
+@@ -214,7 +214,7 @@
+ 
+ ## 10. Grabar y reproducir con `--replay`
+ 
+-1. **Grabar.** Pulsa `Grabar` (o la tecla `R`) en Hardware. El fichero queda en `recordings/` como SigMF: `<nombre>.sigmf-meta` (centro, tasa, formato) y `<nombre>.sigmf-data`. Se puede descargar y borrar desde la lista.
++1. **Grabar.** Pulsa `Grabar` (o la tecla `R`) en Hardware. El fichero queda en `recordings/` como SigMF: `<nombre>.sigmf-meta` (centro, tasa, formato) y `<nombre>.sigmf-data`. Se puede descargar y borrar desde la lista. **Límite de disco:** el servidor no deja que una grabación olvidada llene el disco. Con `--rec-min-free-mb N` (1024 por defecto) se para sola cuando al disco le quedarían menos de N MB libres, y con `--rec-max-mb N` (0 = sin tope, por defecto) cuando la carpeta de grabaciones llegaría a N MB. El tope de la grabación en curso se ve junto a su tamaño («límite 1,5 GB»). Nunca se borra nada: si no queda sitio, la web lo dice y hay que borrar grabaciones a mano.
+ 2. **Reproducir.** Arranca otra instancia sin placa:
+ 
+ ```sh
+--- a/PLAN.md
++++ b/PLAN.md
+@@ -94,6 +94,7 @@
+ | H2 | Repetir con USB 3 todas las medidas de caudal (RX 30,72 / 61,44 / 122,88 Msps y modo espectro) | **Opus** (placa) + **Haiku** (tablas) | `docs/arquitectura/RENDIMIENTO.md`, `docs/hardware/HARDWARE.md` y `docs/hardware/FIRMWARE.md` con cifras USB 3 |
+ | N4 | Segundo canal de recepción (2×2): fuente con RX1+RX2, espectro por canal y selector en la web; base para diversidad y medida de dirección | **Sonnet** | Dos espectros simultáneos en placa; decodificadores eligen canal |
+ | N5✔ | (Hecho 2026-11-22) Persistencia completa: marcadores con nombre, sesión guardada/restaurada (--no-restore), histórico de eventos JSONL rotado con límite de disco, API GET /api/events paginada con filtros y búsqueda en la web | — | test_session (91/91), test_evlog (137/137), test_port (7/7); webtest pasa (502 checks) |
++| N6a✔ | Límite de disco de las grabaciones (cambio OpenSpec 02): `--rec-max-mb` y `--rec-min-free-mb`; la grabación se para sola al agotar el presupuesto, la web lo explica y nunca se borra nada. Quedan de N6 el disparo por decodificador y la reproducción desde la web | — | `test_recorder` 27/27 y batería web `limitegrab` |
+ | N6 | Grabación mejor: disparo por squelch o por decodificador, límite de disco, reproducir una grabación desde la web con barra de tiempo | **Sonnet** | Test de extremo a extremo; captura en la guía |
+ | N7 | Acceso remoto seguro: TLS propio no (sin terceros); documentar proxy inverso y añadir autenticación por testigo y límite de clientes; reempaquetado de vídeo a fMP4 + MSE para ver la TV sin contexto seguro | **Sonnet** | TV visible desde otra máquina por HTTP; órdenes de emisión exigen testigo |
+ 

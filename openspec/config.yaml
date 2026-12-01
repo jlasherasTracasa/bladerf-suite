@@ -1,0 +1,60 @@
+schema: spec-driven
+
+# Este contexto se inyecta en todas las instrucciones de OpenSpec (propose, apply,
+# archive). Es el resumen de las reglas que no se rompen nunca. El detalle está en
+# AGENTS.md (§0 y §6) y en openspec/LEEME.md. Si algo de aquí choca con AGENTS.md,
+# manda AGENTS.md.
+context: |
+  Language: es
+  All artifacts must be written in es.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  Proyecto: BladeRF Lab, servidor SDR en C11 + POSIX para el bladeRF 2.0 micro xA9,
+  con interfaz web en JavaScript sin frameworks (web/). Antes de la primera tarea
+  lee enteros: openspec/LEEME.md y AGENTS.md §0.
+
+  REGLAS QUE NO SE ROMPEN (si una tarea parece pedir lo contrario, para y pregunta):
+  1. Placa: no la abras. Prohibido bladeRF-cli salvo `bladeRF-cli -p`. Prohibido
+     `make run`, `make fpga`, `make fpga-stock`. El servidor se arranca siempre con
+     `--replay <fichero>` y `--no-fpga-lab`. Nunca flash, nunca cargar FPGA.
+  2. Emisión: solo modo `file`. Prohibido `--enable-tx` y `--enable-tx-air`.
+  3. Sistema: prohibido sudo, instalar paquetes, parar servicios, y `pkill`,
+     `killall` o `kill` con patrones. Mata solo PID que hayas guardado tú.
+  4. Código: C11 + POSIX, sin bibliotecas de terceros; web sin bibliotecas ni CDN.
+     Comentarios en español que expliquen el porqué. Identificadores snake_case.
+  5. Compila y prueba siempre con directorio propio: `make BUILD=build/local ...`.
+     No borres otros directorios de build/.
+  6. Ética: solo datos de difusión. Nunca IMSI/TMSI, voz ni descifrado.
+  7. Git: commits en español, una línea, SIN coautoría y SIN mencionar asistentes
+     de IA ni modelos. Nunca `git add -A`, `git add .`, `git commit -a`,
+     `git push --force`, `git reset --hard`, `git clean`, `git rebase`,
+     `git stash`. Solo `git add <rutas exactas>` y `git push origin main`.
+  8. Antes de cada commit: `tests/entrega.sh` debe acabar en `ENTREGA: PASA`.
+     Si acaba en `ENTREGA: FALLA`, no hay commit.
+  9. No inventes resultados. Si una orden falla, copia sus últimas 20 líneas en
+     openspec/changes/<cambio>/BITACORA.md y sigue el apartado «Si algo falla» de
+     openspec/LEEME.md.
+
+rules:
+  tasks:
+    - Cada tarea cita los ficheros exactos que toca y la orden exacta que la verifica, con su salida esperada.
+    - Una tarea no toca más de 3 ficheros ni necesita más de 150 líneas nuevas; si no cabe, se parte.
+    - Las tareas de commit y de push son tareas propias, con el mensaje y las rutas escritos.
+    - Las tareas que necesitan al usuario o la placa llevan la marca [usuario] y no las hace un agente.
+  specs:
+    - Cada requisito tiene al menos un escenario comprobable con una orden o un test del repositorio.
+  design:
+    - Las decisiones dan nombres de fichero, de función y de campo JSON; no dejan elecciones abiertas al ejecutor.
+
+operations:
+  apply:
+    guidance:
+      - Haz las tareas en orden, de una en una. No empieces una tarea sin haber marcado la anterior.
+      - Antes de editar un fichero, léelo (o lee la zona citada). Después de editar, ejecuta la orden de verificación de la tarea.
+      - Marca `- [x]` solo cuando la orden de verificación haya dado la salida esperada.
+      - Si una verificación falla dos veces seguidas tras intentar arreglarla, deja de editar, apunta el fallo en BITACORA.md y para. No sigas con la tarea siguiente.
+      - Las tareas marcadas [usuario] no se ejecutan; se le pide al usuario y se espera.
+      - No toques ficheros que la tarea no cite. Si hace falta, apúntalo en BITACORA.md y para.
+  archive:
+    guidance:
+      - Archiva solo si todas las tareas están marcadas y `git status --short` no muestra cambios sin commit de ese cambio.

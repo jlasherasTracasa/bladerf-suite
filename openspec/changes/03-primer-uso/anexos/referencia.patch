@@ -1,0 +1,161 @@
+--- a/Makefile
++++ b/Makefile
+@@ -79,7 +79,7 @@
+ endif
+ TEST_BINS := $(addprefix $(BUILD)/tests/,$(TESTS))
+ 
+-.PHONY: all test check run fpga fpga-stock fpga-info help clean FORCE webtest
++.PHONY: all test check run demo fpga fpga-stock fpga-info help clean FORCE webtest
+ all: $(BIN)
+ 
+ # Las banderas se guardan en un sello: si cambian (SAN, CUDA, WERROR…) se recompila todo.
+@@ -143,6 +143,13 @@
+ 	@if [ -z "$(FPGA_LAB_RBF)" ]; then echo "AVISO: no hay imagen lab validada (firmware/lab_validada.txt y su .rbf en $(FPGA_OUT)/). Se genera con firmware/build_lab.sh (~20 min con Quartus). Arranco igualmente con la imagen de serie." >&2; fi
+ 	$(BIN) --web web $(RUN_ARGS) $(ARGS)
+ 
++# Modo demostración: sin placa. Genera una emisora de FM con RDS sintética y la reproduce en bucle.
++# No abre el bladeRF ni carga ninguna FPGA: la fuente es un fichero.
++demo: $(BIN)
++	@mkdir -p $(BUILD)/demo
++	$(BIN) --gen rds --gen-freq 100400000 --gen-center 100000000 --gen-rate 2400000 --out $(BUILD)/demo/fm
++	$(BIN) --web web --replay $(BUILD)/demo/fm.sigmf-meta --no-fpga-lab --config none --state none --decode rds@100400000 $(DEMO_ARGS)
++
+ # Carga en RAM la imagen lab validada de firmware/out.
+ fpga:
+ 	@if [ -z "$(FPGA_LAB_RBF)" ]; then echo "ERROR: falta la imagen lab validada (firmware/lab_validada.txt y su .rbf en $(FPGA_OUT)/). Genérala con firmware/build_lab.sh (~20 min con Quartus)." >&2; exit 1; fi
+@@ -165,6 +172,7 @@
+ 	@echo "  make                  compila $(BIN) (CUDA automático si hay nvcc)"
+ 	@echo "  make CUDA=0           compila sin GPU"
+ 	@echo "  make run              compila y arranca el servidor web (RUN_ARGS=\"...\" para opciones)"
++	@echo "  make demo             modo demostración sin placa (emisora de FM con RDS sintética en bucle)"
+ 	@echo "  make fpga             carga en RAM la FPGA lab validada (la flash no se toca)"
+ 	@echo "  make fpga-stock       carga en RAM la FPGA de serie 0.16.0 (la flash no se toca)"
+ 	@echo "  make fpga-info        muestra la versión de la FPGA y los datos USB de la placa"
+--- a/web/index.html
++++ b/web/index.html
+@@ -43,8 +43,8 @@
+     </div>
+     <div class="smeter" aria-label="Nivel de señal">
+       <div class="bar"><i id="sm-fill"></i><u id="sm-peak"></u></div>
+-      <span id="sm-txt" class="mono">— dBFS</span>
+-      <span class="flag" id="fl-sql" title="Squelch abierto">SQL</span>
++      <span id="sm-txt" class="mono" data-term="dbfs">— dBFS</span>
++      <span class="flag" id="fl-sql" title="Squelch abierto" data-term="squelch">SQL</span>
+       <span class="flag" id="fl-st" title="Estéreo">ST</span>
+       <span class="flag" id="fl-pil" title="Piloto 19 kHz">19k</span>
+       <span class="flag warn" id="fl-oob" title="Frecuencia fuera de la banda capturada">FUERA</span>
+@@ -333,8 +333,21 @@
+   <tr><td>Arrastrar · botón central · <kbd>Mayús</kbd>+arrastrar</td><td>Desplazar la vista (con inercia; en el móvil, un dedo)</td></tr>
+   <tr><td>Doble clic</td><td>Centrar la vista en esa frecuencia</td></tr>
+   </tbody></table>
++  <h3 class="sub">¿Primera vez?</h3>
++  <div class="row"><button class="btn" id="btn-tour" type="button">Recorrido guiado</button><button class="btn" id="btn-gloss" type="button">Glosario</button></div>
+   <form method="dialog"><button class="btn primary">Cerrar</button></form>
+ </dialog>
++<dialog id="gloss-dlg" aria-labelledby="gloss-t"><h2 id="gloss-t">Glosario</h2>
++  <input id="gloss-q" type="text" autocomplete="off" spellcheck="false" placeholder="Buscar término…" aria-label="Buscar en el glosario">
++  <dl class="gloss" id="gloss-list"></dl>
++  <form method="dialog"><button class="btn primary">Cerrar</button></form>
++</dialog>
++<div class="tour" id="tour" role="dialog" aria-labelledby="tour-t" aria-describedby="tour-b" hidden>
++  <p class="muted" id="tour-n"></p>
++  <h2 id="tour-t"></h2>
++  <p id="tour-b"></p>
++  <div class="row"><button class="btn small" id="tour-skip" type="button">Salir</button><button class="btn small" id="tour-prev" type="button">Anterior</button><button class="btn small primary" id="tour-next" type="button">Siguiente</button></div>
++</div>
+ <dialog id="palette" class="palette" aria-label="Paleta de órdenes">
+   <input id="pal-input" type="text" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Escribe una orden o una frecuencia (100.3m)…" aria-label="Buscar orden">
+   <ul id="pal-list" role="listbox" aria-label="Órdenes"></ul>
+--- a/web/css/app.css
++++ b/web/css/app.css
+@@ -360,3 +360,18 @@
+ .hist { margin: 8px 0; }
+ .hist > summary { cursor: pointer; font-size: 0.8125rem; }
+ #ev-h-list { max-height: 260px; overflow: auto; }
++
++/* ---- primer uso: glosario, recorrido guiado y aviso de primera visita ---- */
++.gloss { margin: 10px 0; max-height: 52vh; overflow-y: auto; }
++.gloss dt { margin-top: 10px; font-weight: 600; color: var(--on); }
++.gloss dt.sel { color: var(--primary); }
++.gloss dd { margin: 2px 0 0; font-size: 0.8125rem; color: var(--on-var); }
++#gloss-q { width: 100%; box-sizing: border-box; }
++[data-term] { cursor: help; }
++.tour { position: fixed; right: 14px; bottom: 14px; z-index: 60; width: min(340px, 92vw); background: var(--s3); color: var(--on); border: 1px solid var(--primary); border-radius: 14px; padding: 14px 16px; box-shadow: 0 8px 28px rgba(0,0,0,.55); }
++.tour[hidden] { display: none; }
++.tour h2 { margin: 2px 0 6px; font-size: 1rem; }
++.tour p { margin: 0 0 8px; font-size: 0.8125rem; }
++.tour-target { outline: 3px solid var(--primary); outline-offset: 3px; border-radius: 8px; }
++.icon-btn.hint { position: relative; }
++.icon-btn.hint::after { content: ""; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+--- a/web/js/main.js
++++ b/web/js/main.js
+@@ -18,6 +18,8 @@
+ import { initStatus } from './status.js';
+ import { initBookmarks } from './bookmarks.js';
+ import { initHistory } from './history.js';
++import { initGlossary } from './glossary.js';
++import { initTour } from './tour.js';
+ 
+ /* ---- pestañas ---- */
+ let curTab = 'receptor';
+@@ -116,6 +118,7 @@
+   bus.on('tabs-changed', () => { buildTabs(); showTab(curTab); });
+   window.addEventListener('hashchange', () => showTab(decodeURIComponent(location.hash.slice(1)) || 'receptor'));
+   $('#btn-help').addEventListener('click', () => $('#help-dlg').showModal());
++  initGlossary(); initTour();
+   document.addEventListener('keydown', shortcuts);
+   // Foco atrapado en los <dialog> modales (ayuda, paleta): Tab y Mayús+Tab dan la vuelta dentro, sin saltar a la interfaz del navegador.
+   document.addEventListener('keydown', (e) => {
+--- a/web/js/palette.js
++++ b/web/js/palette.js
+@@ -15,6 +15,8 @@
+ import { toggleRecording } from './hardware.js';
+ import { addDecoder, snapFreq } from './decoders.js';
+ import { goToBookmark } from './bookmarks.js';
++import { startTour } from './tour.js';
++import { openGlossary } from './glossary.js';
+ 
+ const norm = (t) => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+ 
+@@ -57,6 +59,8 @@
+   add('Alejar el espectro', '−', () => zoomBy(1 / 1.6));
+   add('Editar la frecuencia', 'G', () => { $('#freq-input').focus(); });
+   add('Atajos de teclado', '?', () => $('#help-dlg').showModal(), 'ayuda');
++  add('Recorrido guiado', 'primer uso', () => startTour(), 'tour ayuda empezar');
++  add('Glosario de términos', 'dBFS, squelch, CFAR…', () => openGlossary(), 'ayuda significado');
+   return A;
+ }
+ 
+--- a/web/js/tables.js
++++ b/web/js/tables.js
+@@ -81,6 +81,6 @@
+   const out = [];
+   if (scal.length) out.push(h('div', { class: 'kv' }, scal.flatMap(([k, v]) => [h('span', { class: 'k', text: k }), h('span', { class: 'v mono', text: fmtScalar(k, v) })])));
+   for (const [k, rows] of tabs) out.push(h('div', { class: 'muted', text: `${k} (${rows.length})` }), autoTable(rows, { id: idPrefix + ':' + k }));
+-  if (!out.length) out.push(h('span', { class: 'muted', text: 'Estado vacío.' }));
++  if (!out.length) out.push(h('span', { class: 'muted', text: 'Este decodificador todavía no ha publicado datos. Si sigue así, comprueba que su frecuencia cae dentro de la banda y que hay señal.' }));
+   return out;
+ }
+--- a/web/js/protocols.js
++++ b/web/js/protocols.js
+@@ -100,7 +100,7 @@
+ 
+ function renderCatalog() {
+   const box = $('#cat-groups');
+-  if (!S.decoders.length) { box.replaceChildren(h('p', { class: 'muted', text: 'Catálogo vacío.' })); return; }
++  if (!S.decoders.length) { box.replaceChildren(h('p', { class: 'muted', text: 'El servidor no ha enviado el catálogo de protocolos. Comprueba la conexión (arriba a la izquierda) y recarga la página.' })); return; }
+   box.replaceChildren(...[...groupBy(S.decoders, 'group')].flatMap(([g, ds]) => [
+     h('div', { class: 'group-h', text: g }),
+     h('div', { class: 'cards' }, ds.map((d) => {
+--- a/src/main.c
++++ b/src/main.c
+@@ -1386,7 +1386,8 @@
+             fprintf(stderr,
+                     "No se pudo abrir el bladeRF: %s\n"
+                     "Puede que otro programa lo tenga abierto (p. ej. el servicio openwebrx: "
+-                    "'systemctl status openwebrx'); páralo o usa --replay <fichero> para trabajar sin hardware.\n",
++                    "'systemctl status openwebrx'); páralo o usa --replay <fichero> para trabajar sin hardware.\n"
++                    "Para conocer la interfaz sin placa: make demo\n",
+                     err);
+         return 1;
+     }
