@@ -12,6 +12,7 @@
  *   GET /ws               → actualización a WebSocket (control + datos)
  *   GET /api/status       → estado en JSON (para scripts y comprobaciones)
  *   GET /api/recordings   → lista de grabaciones
+ *   GET /api/events[/index] → histórico de eventos (callback on_api; ver util/evlog.h)
  *   GET /recordings/<f>   → descarga de una grabación
  *
  * Seguridad:
@@ -42,12 +43,19 @@ typedef struct {
     void (*on_close)(void *app, int client);
     /* Rellena body con JSON de estado (GET /api/status). */
     void (*on_status)(void *app, sb_t *body);
+    /* GET /api/events…: rellena body con JSON. Devuelve el código HTTP (200, 400…) o 0 si no
+     * atiende la ruta (→ 404). query = texto tras '?' sin decodificar ("" si no hay). Se llama
+     * en el hilo de red: debe ser acotada en tiempo. */
+    int (*on_api)(void *app, const char *path, const char *query, sb_t *body);
 } server_callbacks_t;
 
+/* port = 0: puerto libre elegido por el sistema (bind al 0), consultable con server_port(). */
 server_t *server_create(const char *host, int port, const char *webroot, const char *recdir,
                         const server_callbacks_t *cb, void *app, char *err, size_t errlen);
 /* Ejecuta el bucle de eventos hasta server_stop(). */
 void server_run(server_t *s);
+/* Puerto en el que escucha de verdad (si se creó con port = 0, el que eligió el sistema). */
+int server_port(const server_t *s);
 void server_stop(server_t *s);
 void server_destroy(server_t *s);
 

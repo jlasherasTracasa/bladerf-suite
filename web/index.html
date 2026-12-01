@@ -92,6 +92,17 @@
           <label class="chk"><input type="checkbox" id="rx-stereo" checked><span>Estéreo (FM de radiodifusión)</span></label>
           <label class="chk"><input type="checkbox" id="rx-sql-on"><span>Squelch activo</span></label>
         </div>
+        <div class="card" id="bm-card">
+          <h2>Marcadores <span class="badge" id="bm-count">0</span></h2>
+          <div class="grid2">
+            <label>Nombre<input id="bm-name" type="text" maxlength="47" autocomplete="off" placeholder="p. ej. Radiofaro"></label>
+            <label>Grupo<input id="bm-group" type="text" maxlength="31" autocomplete="off" list="bm-groups" placeholder="p. ej. Radioaficionados"></label>
+          </div>
+          <label>Notas<input id="bm-notes" type="text" maxlength="159" autocomplete="off"></label>
+          <datalist id="bm-groups"></datalist>
+          <div class="row"><button class="btn primary small" id="bm-add" type="button">Guardar frecuencia actual</button></div>
+          <div id="bm-list" class="bm-list"></div>
+        </div>
         <div class="card" id="rds-card" hidden>
           <h2>RDS <span class="muted" id="rds-inst"></span></h2>
           <div id="rds-body"></div>
@@ -177,6 +188,18 @@
             <button class="btn small" id="ev-jsonl" title="Descargar lo filtrado en JSONL">JSONL</button>
             <button class="btn small" id="ev-csv" title="Descargar lo filtrado en CSV">CSV</button>
           </div>
+          <details class="hist" id="ev-hist"><summary>Buscar en el histórico</summary>
+            <p class="muted">Consulta el registro del servidor (un fichero por día) con el protocolo y el texto de arriba.</p>
+            <div class="row wrap">
+              <label class="inl">Desde <input type="date" id="ev-h-from"></label>
+              <label class="inl">Hasta <input type="date" id="ev-h-to"></label>
+              <button class="btn small primary" id="ev-h-go" type="button">Buscar</button>
+              <button class="btn small" id="ev-h-more" type="button" hidden>Más</button>
+              <button class="btn small" id="ev-h-clear" type="button">Cerrar resultados</button>
+              <span class="muted" id="ev-h-info" role="status"></span>
+            </div>
+            <div class="events" id="ev-h-list" aria-label="Resultados del histórico"></div>
+          </details>
           <div class="pins" id="ev-pins" hidden></div>
           <div class="events" id="ev-list" role="log" aria-live="off" aria-label="Registro de eventos"></div>
           <div class="detail" id="ev-detail" hidden></div>

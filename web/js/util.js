@@ -35,6 +35,7 @@ export const S = {
   recording: null,
   decoders: [],        // catálogo
   profiles: [],
+  bookmarks: [],       // marcadores de frecuencia (mensaje "bookmarks")
   decList: [],         // instancias
   decState: {},        // inst -> {proto,t,state}
   txPolicy: null,

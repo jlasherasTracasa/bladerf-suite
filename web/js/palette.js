@@ -14,6 +14,7 @@ import { setChannel, MODES, toggleListen } from './receiver.js';
 import { zoomReset, zoomToChan, zoomBy } from './spectrum.js';
 import { toggleRecording } from './hardware.js';
 import { addDecoder, snapFreq } from './decoders.js';
+import { goToBookmark } from './bookmarks.js';
 
 const norm = (t) => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
@@ -44,6 +45,7 @@ function actions() {
   const add = (label, hint, run, kw = '') => A.push({ label, hint, run, kw });
   for (const t of $$('[role=tab]')) add(`Ir a: ${t.getAttribute('aria-label') || t.textContent}`, 'pestaña', () => t.click(), 'pestana panel');
   for (const p of S.profiles || []) add(`Perfil: ${p.name}`, `${fmtHz(p.center, 3)} · ${p.group || ''}`, () => { const b = document.querySelector(`.pcard[data-id="${p.id}"]`); if (b) b.click(); });
+  for (const b of S.bookmarks || []) add(`Ir al marcador: ${b.name}`, `${fmtHz(b.freq, 4)}${b.group ? ' · ' + b.group : ''}`, () => goToBookmark(b), 'marcador favorito ' + (b.notes || ''));
   for (const [m, t] of MODES) add(`Modo ${t}`, S.chan.mode === m ? 'actual' : 'modo de demodulación', () => setChannel({ mode: m }, { user: true }));
   for (const d of S.decoders || []) add(`Añadir decodificador: ${d.name}`, d.group || '', () => { addDecoder(d.id, snapFreq(d, S.chan.freq)); toast(`Añadido ${d.name}`, 'ok'); }, d.id + ' ' + (d.desc || ''));
   add(S.chan.audio ? 'Silenciar audio' : 'Escuchar (activar audio)', 'Espacio', () => toggleListen(), 'sonido');

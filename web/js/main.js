@@ -16,6 +16,8 @@ import { initTx } from './tx.js';
 import { initTv } from './tv.js';
 import { initPalette, openPalette } from './palette.js';
 import { initStatus } from './status.js';
+import { initBookmarks } from './bookmarks.js';
+import { initHistory } from './history.js';
 
 /* ---- pestañas ---- */
 let curTab = 'receptor';
@@ -109,7 +111,7 @@ function initLive() {
 }
 
 function boot() {
-  initAudio(); initReceiver(); initSpectrum(); initSweep(); initHardware(); initProtocols(); initDecoders(); initSignal(); initMap(); initMessages(); initRds(); initTx(); initTv(); initPalette(); initStatus();
+  initAudio(); initReceiver(); initSpectrum(); initSweep(); initHardware(); initProtocols(); initDecoders(); initSignal(); initMap(); initMessages(); initRds(); initTx(); initTv(); initPalette(); initStatus(); initBookmarks(); initHistory();
   buildTabs(); showTab(decodeURIComponent(location.hash.slice(1)) || 'receptor');
   bus.on('tabs-changed', () => { buildTabs(); showTab(curTab); });
   window.addEventListener('hashchange', () => showTab(decodeURIComponent(location.hash.slice(1)) || 'receptor'));

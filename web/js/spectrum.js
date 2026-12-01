@@ -222,7 +222,8 @@ function drawGrid(c) {
   c.textAlign = 'right'; c.fillStyle = 'rgba(255,255,255,.4)'; c.fillText(Math.abs(f1) >= 1e6 ? 'MHz' : 'kHz', W - 4, plotH - AXIS_H - 8);   // unidad del eje
 }
 
-// Marcadores: el servidor ya excluye bordes, fusiona y aplica histéresis (src/dsp/detector.c).
+const BM_Y = 20;   // y del banderín de los marcadores de frecuencia
+// Señales: el servidor ya excluye bordes, fusiona y aplica histéresis (src/dsp/detector.c).
 const sigList = () => {
   if (sweeping() || !S.spec.rate) return [];
   return S.signals.list.map(([off, bw, peak, snr]) => ({ freq: S.signals.center + off, bw, peak, snr }));
@@ -257,6 +258,14 @@ function drawOverlay() {
     c.fillStyle = 'rgba(255,211,125,.85)'; c.fillRect(x - w / 2, 1, w, 6);
     c.beginPath(); c.moveTo(x - 4, 8); c.lineTo(x + 4, 8); c.lineTo(x, 14); c.closePath(); c.fill();
     if (w > 28) { c.fillStyle = '#ffd37d'; c.fillText(s.snr.toFixed(0) + ' dB', Math.min(Math.max(x + w / 2 + 14, 16), W - 16), 2); }   // etiqueta al lado: no tapa el pico
+  }
+  // Marcadores de frecuencia con nombre (bookmarks.js): banderín azul bajo la franja de señales.
+  c.font = '10px ui-monospace, monospace'; c.textBaseline = 'top'; c.textAlign = 'left';
+  for (const b of S.bookmarks || []) {
+    const x = freqToX(b.freq); if (x < -5 || x > W + 5) continue;
+    c.strokeStyle = 'rgba(138,190,255,.55)'; c.lineWidth = 1; c.setLineDash([2, 3]); c.beginPath(); c.moveTo(x + .5, BM_Y); c.lineTo(x + .5, plotH - AXIS_H); c.stroke(); c.setLineDash([]);
+    c.fillStyle = '#8abeff'; c.beginPath(); c.moveTo(x, BM_Y); c.lineTo(x + 6, BM_Y + 4); c.lineTo(x, BM_Y + 8); c.closePath(); c.fill();
+    c.fillText(b.name, Math.min(x + 9, W - 8 - c.measureText(b.name).width), BM_Y);
   }
   // Instancias de decodificador. Narrow: línea discontinua en su frecuencia. Wide: la instancia ocupa
   // toda su banda de captura (rate), así que se pinta como banda sombreada recortada a la captura, y solo
@@ -438,6 +447,8 @@ function onUp(e) {
   if (!d || d.moved || d.force) return;
   if (d.type === 'sig') bus.emit('sig-menu', { sig: d.sig, x: d.cx, y: d.cy });
   else if (d.type === 'pan') {
+    const bk = !sweeping() && (S.bookmarks || []).find((b) => d.y0 >= BM_Y - 4 && d.y0 <= BM_Y + 14 && Math.abs(freqToX(b.freq) - d.x0) <= 8);
+    if (bk) { bus.emit('bookmark-go', bk); return; }
     if (sweeping()) { sweepPick = Math.round(xToFreq(d.x0)); bus.emit('sweep-pick', sweepPick); dirty = true; }
     else setChannel({ freq: snap(xToFreq(d.x0)) }, { user: true });
   }
@@ -511,6 +522,7 @@ export function initSpectrum() {
   });
   bus.on('msg:signals', () => { dirty = true; });
   bus.on('msg:dec_list', () => { dirty = true; });
+  bus.on('msg:bookmarks', () => { dirty = true; });
   bus.on('ws', () => { dirty = true; });
   bus.on('chan', ({ patch, user }) => {
     dirty = true;

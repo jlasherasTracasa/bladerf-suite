@@ -160,6 +160,15 @@ resultado de la calibración del TX (orden `tx_cal`). Los rechazos van como `tx_
 **Orden al conectar:** `status`, `signals`, `recording`, `decoders`, `profiles`,
 `tx_policy`, `dec_list`, `dec_state` (si existe), los `dec` recientes (`replay`).
 
+**`bookmarks`** (al conectar y tras cada alta o baja, a todos los clientes) y **`session`** (N5):
+```
+{"type":"bookmarks","list":[{"id","name","freq":Hz,"mode":"nfm"|"","bw":Hz,"group","notes"}]}   (ordenada por frecuencia)
+{"type":"session","restored":true,"channel":{"freq","mode","bw","squelch":dBFS|null}}
+```
+`session` solo se envía al primer cliente que conecta tras arrancar un servidor que restauró una sesión
+(`session.json`): el servidor ya ha aplicado ese canal a su audio y la web lo adopta (si no, su canal por
+defecto lo pisaría). Con `--no-restore` o sin sesión guardada no se envía.
+
 ## Cliente → servidor, JSON (campo `cmd`)
 
 Todos los campos salvo `cmd` son opcionales, salvo donde se indica. Un mensaje no
@@ -175,6 +184,9 @@ válido responde `error`.
 {"cmd":"dec_add","proto":"ais","freq":Hz,"opts":{...}}    (proto y freq obligatorios)
 {"cmd":"dec_remove","inst":N}
 {"cmd":"dec_tune","inst":N,"freq":Hz}
+{"cmd":"bookmark_add","name":"..","freq":Hz,"mode":"nfm","bw":Hz,"group":"..","notes":"..","id":N}
+{"cmd":"bookmark_remove","id":N}
+{"cmd":"bookmark_list"}
 {"cmd":"record","on":bool}
 {"cmd":"rec_delete","name":"fichero"}
 {"cmd":"tx","proto":"pocsag","mode":"file|loopback|air","freq":Hz,"gain":dB,
@@ -268,7 +280,27 @@ El PTS está desenrollado (33 bits → 64) y nunca retrocede: ante un salto del 
 ## HTTP
 
 `GET /` y ficheros de `web/`; `GET /api/status`; `GET /api/recordings`;
-`GET /recordings/<fichero>`. Por defecto solo `127.0.0.1` (`--host 0.0.0.0` para la LAN).
+`GET /recordings/<fichero>`; `GET /api/events` y `GET /api/events/index` (histórico de eventos, abajo). Por defecto solo `127.0.0.1` (`--host 0.0.0.0` para la LAN). Sin `--port` el puerto es aleatorio en cada arranque (bind al 0; la URL completa se imprime al arrancar); `--port N` o la clave `"port"` de la configuración lo fijan, y la sesión guardada nunca lo incluye.
+
+### Histórico de eventos (`GET /api/events`)
+
+Cada evento `dec` se guarda en `<dir>/events_AAAAMMDD.jsonl` (día local; `--events-dir`, por omisión
+`events/` junto a la configuración, o `<recdir>/events` sin configuración) con límite de disco
+(`--events-max-mb`, 512): al superarlo se borran los días más antiguos y nunca el día en curso. Junto a
+cada día cerrado hay un índice `events_AAAAMMDD.idx` (`{"total","protos":{…}}`) que permite saltarse el
+fichero cuando se filtra por un protocolo que no contiene.
+
+```
+GET /api/events?from=&to=&proto=&q=&limit=&cursor=
+ from, to   segundos Unix, AAAA-MM-DD (to incluye ese día entero) o AAAA-MM-DDTHH:MM[:SS]; [from, to)
+ proto      id del protocolo (igualdad exacta)      q   subcadena sin distinguir mayúsculas
+ limit      1..500 (100)      cursor   el «next» de la respuesta anterior (opaco)
+→ {"events":[{…evento dec…},…],"next":"cursor"|null,"scanned":bytes,"partial":bool}
+```
+Orden cronológico ascendente. Se lee línea a línea sin cargar el fichero; cada consulta lee como mucho
+64 MB: si se agota, `partial:true` y `next` permite seguir. Error de parámetros: 400 con
+`{"error":"…"}`. `GET /api/events/index` → `{"days":[{"day","bytes","idx":{"total","protos"}|null}],
+"bytes","max_bytes","dropped"}`.
 
 ## Diagramas
 

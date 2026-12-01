@@ -29,6 +29,7 @@ function onJson(m) {
     }
     case 'dec_state': S.decState[m.inst] = m; break;
     case 'tx_policy': S.txPolicy = m; break;
+    case 'bookmarks': S.bookmarks = m.list || []; break;
   }
   bus.emit('msg:' + m.type, m);
 }
