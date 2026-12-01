@@ -262,8 +262,14 @@ static void net_json(wifi_t *w, sb_t *sb, const wnet_t *n, double now, bool full
     sb_json_str(sb, n->phy);
     sb_puts(sb, ",\"rates\":");
     sb_json_str(sb, n->rates);
-    sb_printf(sb, ",\"freq\":%lld,\"rssi\":%.1f,\"snr\":%.1f,\"beacon_ms\":%.1f,\"count\":%u",
-              (long long)w->center_hz, n->rssi, n->snr, n->interval_ms, n->count);
+    /* sb_json_num escribe null si el valor no es finito (un JSON con inf o nan no es válido) */
+    sb_printf(sb, ",\"freq\":%lld,\"rssi\":", (long long)w->center_hz);
+    sb_json_num(sb, n->rssi, 1);
+    sb_puts(sb, ",\"snr\":");
+    sb_json_num(sb, n->snr, 1);
+    sb_puts(sb, ",\"beacon_ms\":");
+    sb_json_num(sb, n->interval_ms, 1);
+    sb_printf(sb, ",\"count\":%u", n->count);
     if (n->country[0])
         sb_printf(sb, ",\"country\":\"%s\"", n->country);
     if (!full_event)
@@ -1194,11 +1200,14 @@ static void wifi_state_json(void *st, sb_t *sb, double now)
         net_json(w, sb, n, t, false);
         sb_puts(sb, "}");
     }
-    sb_printf(sb, "],\"bursts\":%llu,\"short\":%llu,\"overlong\":%llu,\"ofdm_hdr\":%llu,\"dsss_hdr\":%llu,\"frames\":%llu,\"fcs_err\":%llu,\"skipped\":%llu,\"noise_dbfs\":%.1f}",
+    sb_printf(sb, "],\"bursts\":%llu,\"short\":%llu,\"overlong\":%llu,\"ofdm_hdr\":%llu,\"dsss_hdr\":%llu,\"frames\":%llu,\"fcs_err\":%llu,\"skipped\":%llu",
               (unsigned long long)w->bursts, (unsigned long long)w->short_bursts, (unsigned long long)w->overlong, (unsigned long long)w->ofdm_hdr,
               (unsigned long long)w->dsss_hdr,
               (unsigned long long)w->frames, (unsigned long long)w->fcs_err,
-              (unsigned long long)w->skipped, 10.0 * log10(w->noise + 1e-12));
+              (unsigned long long)w->skipped);
+    sb_puts(sb, ",\"noise_dbfs\":");
+    sb_json_num(sb, 10.0 * log10(w->noise + 1e-12), 1);
+    sb_puts(sb, "}");
 }
 
 const decoder_desc_t DEC_WIFI = {
