@@ -251,6 +251,11 @@ typedef struct {
      * Obligatorio tras load, haya ido bien o mal: bladerf_load_fpga reinicia la FPGA y deja el RFIC/estado de
      * libbladeRF sin inicializar de forma fiable (medido en placa: set_sample_rate y enable_module fallaban). */
     int (*reopen)(void *ctx, char *err, size_t errlen);
+    /* Opcional: versión de FPGA cargada ("0.16.103"). Con ella, si la lab cargada no es la versión pedida se recarga. */
+    int (*fpga_version)(void *ctx, char *ver, size_t verlen);
+    /* Opcional: prueba de arranque del flujo RX (configurar, arrancar y leer un bloque, y parar). < 0 con err si
+     * falla. Tras cargar la lab se reintenta una vez (con reapertura) y, si sigue fallando, se vuelve a la de serie. */
+    int (*probe_rx)(void *ctx, char *err, size_t errlen);
 } fpga_loader_t;
 
 #define FPGA_LIB_MIN_MAJOR 2
@@ -266,7 +271,8 @@ int fpga_image_verify(const char *path, char hex[65], char *err, size_t errlen);
 int fpga_image_find(const char *dir, const char *model, const char *kind, char *out, size_t outlen, char *ver,
                     size_t verlen);
 /* Decide y, si procede, carga la imagen 'kind' ("lab" o "stock"). 'path' puede ser NULL (se busca en las
- * carpetas de dirs), un .rbf concreto o una carpeta. dirs: lista terminada en NULL de carpetas candidatas
+ * carpetas de dirs), un .rbf concreto o una carpeta. Sin ruta, la lab es SOLO la de firmware/lab_validada.txt
+ * (nombre + sha256, comprobada también contra su .sha256); la de serie, la de versión más alta. dirs: lista terminada en NULL de carpetas candidatas
  * (puede ser NULL). Nunca devuelve < 0: el resultado va en r (omitido / ok / error). Orden: ya es la imagen
  * pedida → omitido; versión de libbladeRF; modelo de FPGA; localizar el fichero; suma; carga. */
 void fpga_lab_ensure(const fpga_loader_t *ld, const char *kind, const char *path, const char *const *dirs,

@@ -984,6 +984,48 @@ static int ld_reopen(void *c, char *err, size_t errlen)
     return 0;
 }
 
+static int ld_fpga_version(void *c, char *ver, size_t vl)
+{
+    struct bladerf_version v;
+    int st = bladerf_fpga_version(((source_t *)c)->dev, &v);
+    if (st == 0)
+        snprintf(ver, vl, "%u.%u.%u", v.major, v.minor, v.patch);
+    return st;
+}
+
+static int bladerf_read(source_t *s, int16_t *iq, unsigned n, uint64_t *ts, unsigned *overruns);
+
+/* Prueba de arranque tras cargar la lab: tasa modesta, flujo normal, un bloque leído y parada. Detecta el fallo
+ * observado con una imagen defectuosa (sync_rx timed out / I/O failure en la primera lectura). Deja la tasa y la
+ * frecuencia previas anotadas; el motor reaplica toda la configuración de todos modos (CFG_ALL tras la carga). */
+static int ld_probe_rx(void *c, char *err, size_t errlen)
+{
+    source_t *s = c;
+    const uint32_t rate0 = s->rate;
+    const int64_t f0 = s->freq;
+    enum { PROBE_N = 16384 };
+    int16_t *buf = malloc(sizeof(int16_t) * 2 * PROBE_N);
+    if (!buf) {
+        snprintf(err, errlen, "sin memoria");
+        return -1;
+    }
+    int st = source_set_rate(s, 2000000u, NULL);
+    if (st == 0)
+        st = source_start(s);
+    if (st == 0) {
+        st = bladerf_read(s, buf, PROBE_N, NULL, NULL);
+        source_stop(s);
+    }
+    free(buf);
+    if (st < 0)
+        snprintf(err, errlen, "%s", s->err[0] ? s->err : "fallo del flujo RX");
+    if (rate0)
+        source_set_rate(s, rate0, NULL);
+    if (f0)
+        source_set_frequency(s, f0);
+    return st < 0 ? -1 : 0;
+}
+
 void source_fpga_ensure(source_t *s, const char *kind, const char *path, const char *const *dirs,
                         fpga_load_result_t *r)
 {
@@ -994,7 +1036,7 @@ void source_fpga_ensure(source_t *s, const char *kind, const char *path, const c
         return;
     }
     fpga_loader_t ld = {.ctx = s, .fpga_kle = ld_kle, .lib_version = ld_lib, .is_lab = ld_is_lab, .load = ld_load,
-                       .reopen = ld_reopen};
+                       .reopen = ld_reopen, .fpga_version = ld_fpga_version, .probe_rx = ld_probe_rx};
     fpga_lab_ensure(&ld, kind, path, dirs, r);
     if (r->state == FPGA_LOAD_OK)
         LOG_I("FPGA: %s (versión de FPGA ahora %s)", r->msg, s->info.fpga_version);

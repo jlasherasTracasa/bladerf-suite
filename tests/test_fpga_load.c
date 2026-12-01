@@ -128,6 +128,15 @@ int main(void)
         put(p, payload, strlen(payload));
         put_sum(p);
     }
+    char p103[600], h103[65];
+    snprintf(p103, sizeof p103, "%s/hosted-xA9-lab-0.16.103.rbf", d1);
+    CHECK(fpga_sha256_file(p103, h103) == 0);
+    char lv[600];
+    snprintf(lv, sizeof lv, "%s/lab_validada.txt", dir);
+    FILE *flv = fopen(lv, "w");
+    fprintf(flv, "# Validada en test\nhosted-xA9-lab-0.16.103.rbf %s\n", h103);
+    fclose(flv);
+
     const char *dirs[] = {"/no/existe/firmware", d1, NULL};
     char out[512], ver[32];
     CHECK(fpga_image_find(d1, "xA9", "lab", out, sizeof out, ver, sizeof ver) == 0);
