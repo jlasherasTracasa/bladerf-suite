@@ -38,3 +38,5 @@
 6.2 hecho: VERIFICAR todo: PASA (tras el commit 5b55375)
 6.3 hecho: push hecho por el usuario (2026-12-02); git status -sb = ## main...origin/main
 6.4 preparado: git add openspec/changes/02-limite-disco-grabaciones (solo esa carpeta, no 03); pendiente commit de cierre (lo hace el orquestador)
+6.4 hecho: commit 6ad4e23 (cierre del cambio 02, lo hizo el orquestador)
+6.5 hecho: openspec archive → cambio archivado como '2026-12-02-02-limite-disco-grabaciones'; ls openspec/specs | grep -c limite-disco-grabaciones = 1
