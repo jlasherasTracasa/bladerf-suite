@@ -32,3 +32,4 @@
 6.4 preparado: git add openspec/changes/03-primer-uso (solo esa carpeta, no archive); pendiente commit de cierre (lo hace el orquestador)
 6.4 hecho: commit 1338fd6 (cierre del cambio 03, lo hizo el orquestador)
 6.5 hecho: openspec archive → cambio archivado como '2026-12-02-03-primer-uso'; ls openspec/specs | grep -c 'primer-uso|modo-demostracion' = 2
+6.6: commit d3bfcad (lo hizo el orquestador). 6.7: resumen entregado; la validación con una persona sin experiencia (W11) queda pendiente del usuario.

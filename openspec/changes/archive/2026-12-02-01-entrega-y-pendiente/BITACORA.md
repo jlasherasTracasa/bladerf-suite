@@ -116,3 +116,4 @@ CI: todo en verde (omitidos no cuentan)
 11.2 hecho: commit d5cfb40 (cierre del cambio 01, lo hizo el orquestador)
 11.3 hecho: openspec archive → cambio archivado como '2026-12-02-01-entrega-y-pendiente'; ls openspec/specs = carga-fpga-validada, entrega-verificada, persistencia-sesion, puerto-servidor (4 carpetas)
 11.4 hecho: commit 21362ac (lo hizo el orquestador)
+11.5 y 11.6: los commits de cierre los sube el usuario con git push origin main (el shell de los agentes no tiene credenciales); resumen entregado al usuario el 2026-12-02. TPMS: el usuario pidió retomarlo como cambio propio.
