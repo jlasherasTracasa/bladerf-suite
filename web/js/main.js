@@ -18,6 +18,8 @@ import { initPalette, openPalette } from './palette.js';
 import { initStatus } from './status.js';
 import { initBookmarks } from './bookmarks.js';
 import { initHistory } from './history.js';
+import { initGlossary } from './glossary.js';
+import { initTour } from './tour.js';
 
 /* ---- pestañas ---- */
 let curTab = 'receptor';
@@ -116,6 +118,7 @@ function boot() {
   bus.on('tabs-changed', () => { buildTabs(); showTab(curTab); });
   window.addEventListener('hashchange', () => showTab(decodeURIComponent(location.hash.slice(1)) || 'receptor'));
   $('#btn-help').addEventListener('click', () => $('#help-dlg').showModal());
+  initGlossary(); initTour();
   document.addEventListener('keydown', shortcuts);
   // Foco atrapado en los <dialog> modales (ayuda, paleta): Tab y Mayús+Tab dan la vuelta dentro, sin saltar a la interfaz del navegador.
   document.addEventListener('keydown', (e) => {

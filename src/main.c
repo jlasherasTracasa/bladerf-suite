@@ -1394,7 +1394,8 @@ int main(int argc, char **argv)
             fprintf(stderr,
                     "No se pudo abrir el bladeRF: %s\n"
                     "Puede que otro programa lo tenga abierto (p. ej. el servicio openwebrx: "
-                    "'systemctl status openwebrx'); páralo o usa --replay <fichero> para trabajar sin hardware.\n",
+                    "'systemctl status openwebrx'); páralo o usa --replay <fichero> para trabajar sin hardware.\n"
+                    "Para conocer la interfaz sin placa: make demo\n",
                     err);
         return 1;
     }

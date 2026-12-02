@@ -81,6 +81,6 @@ export function stateView(state, idPrefix) {
   const out = [];
   if (scal.length) out.push(h('div', { class: 'kv' }, scal.flatMap(([k, v]) => [h('span', { class: 'k', text: k }), h('span', { class: 'v mono', text: fmtScalar(k, v) })])));
   for (const [k, rows] of tabs) out.push(h('div', { class: 'muted', text: `${k} (${rows.length})` }), autoTable(rows, { id: idPrefix + ':' + k }));
-  if (!out.length) out.push(h('span', { class: 'muted', text: 'Estado vacío.' }));
+  if (!out.length) out.push(h('span', { class: 'muted', text: 'Este decodificador todavía no ha publicado datos. Si sigue así, comprueba que su frecuencia cae dentro de la banda y que hay señal.' }));
   return out;
 }

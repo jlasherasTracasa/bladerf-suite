@@ -100,7 +100,7 @@ function markActive() {
 
 function renderCatalog() {
   const box = $('#cat-groups');
-  if (!S.decoders.length) { box.replaceChildren(h('p', { class: 'muted', text: 'Catálogo vacío.' })); return; }
+  if (!S.decoders.length) { box.replaceChildren(h('p', { class: 'muted', text: 'El servidor no ha enviado el catálogo de protocolos. Comprueba la conexión (arriba a la izquierda) y recarga la página.' })); return; }
   box.replaceChildren(...[...groupBy(S.decoders, 'group')].flatMap(([g, ds]) => [
     h('div', { class: 'group-h', text: g }),
     h('div', { class: 'cards' }, ds.map((d) => {

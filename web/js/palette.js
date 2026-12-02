@@ -15,6 +15,8 @@ import { zoomReset, zoomToChan, zoomBy } from './spectrum.js';
 import { toggleRecording } from './hardware.js';
 import { addDecoder, snapFreq } from './decoders.js';
 import { goToBookmark } from './bookmarks.js';
+import { startTour } from './tour.js';
+import { openGlossary } from './glossary.js';
 
 const norm = (t) => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
@@ -57,6 +59,8 @@ function actions() {
   add('Alejar el espectro', '−', () => zoomBy(1 / 1.6));
   add('Editar la frecuencia', 'G', () => { $('#freq-input').focus(); });
   add('Atajos de teclado', '?', () => $('#help-dlg').showModal(), 'ayuda');
+  add('Recorrido guiado', 'primer uso', () => startTour(), 'tour ayuda empezar');
+  add('Glosario de términos', 'dBFS, squelch, CFAR…', () => openGlossary(), 'ayuda significado');
   return A;
 }
 

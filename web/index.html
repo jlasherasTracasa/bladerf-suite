@@ -43,8 +43,8 @@
     </div>
     <div class="smeter" aria-label="Nivel de señal">
       <div class="bar"><i id="sm-fill"></i><u id="sm-peak"></u></div>
-      <span id="sm-txt" class="mono">— dBFS</span>
-      <span class="flag" id="fl-sql" title="Squelch abierto">SQL</span>
+      <span id="sm-txt" class="mono" data-term="dbfs">— dBFS</span>
+      <span class="flag" id="fl-sql" title="Squelch abierto" data-term="squelch">SQL</span>
       <span class="flag" id="fl-st" title="Estéreo">ST</span>
       <span class="flag" id="fl-pil" title="Piloto 19 kHz">19k</span>
       <span class="flag warn" id="fl-oob" title="Frecuencia fuera de la banda capturada">FUERA</span>
@@ -333,8 +333,21 @@
   <tr><td>Arrastrar · botón central · <kbd>Mayús</kbd>+arrastrar</td><td>Desplazar la vista (con inercia; en el móvil, un dedo)</td></tr>
   <tr><td>Doble clic</td><td>Centrar la vista en esa frecuencia</td></tr>
   </tbody></table>
+  <h3 class="sub">¿Primera vez?</h3>
+  <div class="row"><button class="btn" id="btn-tour" type="button">Recorrido guiado</button><button class="btn" id="btn-gloss" type="button">Glosario</button></div>
   <form method="dialog"><button class="btn primary">Cerrar</button></form>
 </dialog>
+<dialog id="gloss-dlg" aria-labelledby="gloss-t"><h2 id="gloss-t">Glosario</h2>
+  <input id="gloss-q" type="text" autocomplete="off" spellcheck="false" placeholder="Buscar término…" aria-label="Buscar en el glosario">
+  <dl class="gloss" id="gloss-list"></dl>
+  <form method="dialog"><button class="btn primary">Cerrar</button></form>
+</dialog>
+<div class="tour" id="tour" role="dialog" aria-labelledby="tour-t" aria-describedby="tour-b" hidden>
+  <p class="muted" id="tour-n"></p>
+  <h2 id="tour-t"></h2>
+  <p id="tour-b"></p>
+  <div class="row"><button class="btn small" id="tour-skip" type="button">Salir</button><button class="btn small" id="tour-prev" type="button">Anterior</button><button class="btn small primary" id="tour-next" type="button">Siguiente</button></div>
+</div>
 <dialog id="palette" class="palette" aria-label="Paleta de órdenes">
   <input id="pal-input" type="text" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Escribe una orden o una frecuencia (100.3m)…" aria-label="Buscar orden">
   <ul id="pal-list" role="listbox" aria-label="Órdenes"></ul>

@@ -79,7 +79,7 @@ else
 endif
 TEST_BINS := $(addprefix $(BUILD)/tests/,$(TESTS))
 
-.PHONY: all test check run fpga fpga-stock fpga-info help clean FORCE webtest
+.PHONY: all test check run demo fpga fpga-stock fpga-info help clean FORCE webtest
 all: $(BIN)
 
 # Las banderas se guardan en un sello: si cambian (SAN, CUDA, WERROR…) se recompila todo.
@@ -143,6 +143,13 @@ run: $(BIN)
 	@if [ -z "$(FPGA_LAB_RBF)" ]; then echo "AVISO: no hay imagen lab validada (firmware/lab_validada.txt y su .rbf en $(FPGA_OUT)/). Se genera con firmware/build_lab.sh (~20 min con Quartus). Arranco igualmente con la imagen de serie." >&2; fi
 	$(BIN) --web web $(RUN_ARGS) $(ARGS)
 
+# Modo demostración: sin placa. Genera una emisora de FM con RDS sintética y la reproduce en bucle.
+# No abre el bladeRF ni carga ninguna FPGA: la fuente es un fichero.
+demo: $(BIN)
+	@mkdir -p $(BUILD)/demo
+	$(BIN) --gen rds --gen-freq 100400000 --gen-center 100000000 --gen-rate 2400000 --out $(BUILD)/demo/fm
+	$(BIN) --web web --replay $(BUILD)/demo/fm.sigmf-meta --no-fpga-lab --config none --state none --decode rds@100400000 $(DEMO_ARGS)
+
 # Carga en RAM la imagen lab validada de firmware/out.
 fpga:
 	@if [ -z "$(FPGA_LAB_RBF)" ]; then echo "ERROR: falta la imagen lab validada (firmware/lab_validada.txt y su .rbf en $(FPGA_OUT)/). Genérala con firmware/build_lab.sh (~20 min con Quartus)." >&2; exit 1; fi
@@ -165,6 +172,7 @@ help:
 	@echo "  make                  compila $(BIN) (CUDA automático si hay nvcc)"
 	@echo "  make CUDA=0           compila sin GPU"
 	@echo "  make run              compila y arranca el servidor web (RUN_ARGS=\"...\" para opciones)"
+	@echo "  make demo             modo demostración sin placa (emisora de FM con RDS sintética en bucle)"
 	@echo "  make fpga             carga en RAM la FPGA lab validada (la flash no se toca)"
 	@echo "  make fpga-stock       carga en RAM la FPGA de serie 0.16.0 (la flash no se toca)"
 	@echo "  make fpga-info        muestra la versión de la FPGA y los datos USB de la placa"
