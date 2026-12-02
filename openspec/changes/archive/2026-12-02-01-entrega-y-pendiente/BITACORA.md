@@ -113,3 +113,5 @@ CI: todo en verde (omitidos no cuentan)
 8.6, 8.7, 9.1, 9.2 hechos: push hecho por el usuario desde su terminal (2026-12-02); VERIFICAR f12 y push: PASA
 11.1 hecho: verificar.sh todo → última línea VERIFICAR todo: PASA (2026-12-02)
 11.2 preparado: git add openspec/changes/01-entrega-y-pendiente (solo la carpeta 01, no 02 ni 03); pendiente commit de cierre (lo hace el orquestador)
+11.2 hecho: commit d5cfb40 (cierre del cambio 01, lo hizo el orquestador)
+11.3 hecho: openspec archive → cambio archivado como '2026-12-02-01-entrega-y-pendiente'; ls openspec/specs = carga-fpga-validada, entrega-verificada, persistencia-sesion, puerto-servidor (4 carpetas)
