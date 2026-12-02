@@ -44,8 +44,9 @@ make CUDA=0                             # sin GPU
 1. **Libera el equipo.** El bladeRF solo lo puede tener abierto un programa; si otro servicio (p. ej. OpenWebRX) lo usa, el servidor no podrá abrirlo ([§16](#16-solución-de-problemas)).
 2. **Arranca el servidor.** Lee el registro: debe decir la placa, la versión de la FPGA y la dirección web.
 3. **Abre la URL que imprime el servidor** al arrancar (un recuadro con `http://127.0.0.1:<puerto>/`). El puerto es **aleatorio en cada arranque** (lo elige el sistema); para uno fijo usa `--port N` o la clave `"port"` de `config.json`. El servidor solo escucha en `127.0.0.1`; para otra máquina, [§15](#15-usar-el-servidor-desde-otra-máquina).
-4. **Mira la barra superior:** conexión, fuente (bladeRF o fichero), tasa, carga del hilo DSP, temperatura, clientes y overruns. El botón **?** abre los atajos de teclado.
-5. **Primera comprobación sin antena:** si no tienes nada conectado, usa [§14](#14-probar-sin-antena-con---gen).
+4. **Mira la barra superior:** conexión, fuente (bladeRF o fichero), tasa, carga del hilo DSP, temperatura, clientes y overruns. El botón **?** abre los atajos de teclado, el **recorrido guiado** de 6 pasos y el **glosario** (dBFS, squelch, CFAR…); la primera vez lleva un punto de aviso. También están en la paleta (Ctrl+K) y el recorrido se abre solo con `#tour` al final de la dirección.
+5. **Sin placa: modo demostración.** `make demo` genera una emisora de FM con RDS sintética y la reproduce en bucle; no abre el bladeRF. Sirve para conocer la interfaz (escucha 100,4 MHz y mira los mensajes RDS).
+6. **Primera comprobación sin antena:** si no tienes nada conectado, usa [§14](#14-probar-sin-antena-con---gen).
 
 Opciones útiles: `--port`, `--host`, `--serial`, `--rate`, `--freq`, `--no-gpu`, `--recdir`, `--config`, `--profile`, `--decode id[@Hz]`, `--print`, `--duration` y `-v`. La configuración (centro, tasa, ganancia, FFT, ubicación…) se guarda en `~/.config/bladerf-lab/config.json`.
 
